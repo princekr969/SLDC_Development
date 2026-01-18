@@ -30,4 +30,4 @@ certificates
 .env
 stlf
 scadaBucket.txt
-
+docker-compose.yml
