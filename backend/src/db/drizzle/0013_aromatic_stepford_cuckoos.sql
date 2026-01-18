@@ -1,0 +1,1 @@
+ALTER TABLE "forecast" ALTER COLUMN "prediction_type" SET DATA TYPE text;

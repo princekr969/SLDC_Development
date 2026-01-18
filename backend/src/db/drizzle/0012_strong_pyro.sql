@@ -1,0 +1,1 @@
+ALTER TABLE "forecast" ADD COLUMN "load" real DEFAULT 0;

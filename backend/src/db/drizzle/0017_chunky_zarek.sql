@@ -1,0 +1,1 @@
+ALTER TABLE "weather_forecast" ADD COLUMN "prediction_type" text;

@@ -1,0 +1,1 @@
+ALTER TABLE "forecast_15min" ADD COLUMN "revision_id" integer;
