@@ -10,11 +10,13 @@ const jwtStrategy = expressAsyncHandler(
     const token = req.cookies.token;
     const decoded = verifyToken(token || '');
 
+    // @ts-ignore
     req.user = {};
 
     if (!decoded) {
       req.isAuthenticated = false;
     } else {
+      req.isAuthenticated = true;
       req.user.id = decoded.id;
       req.user.zone = (
         await db.select().from(user).where(eq(user.id, decoded.id))
@@ -31,7 +33,7 @@ const jwtStrategy = expressAsyncHandler(
 );
 
 const protectedRoute = (req: Request, res: Response, next: NextFunction) => {
-  if (req.isAuthenticated) {
+  if (!req.isAuthenticated) {
     res.status(401).send({
       message: 'unauthenticated',
     });

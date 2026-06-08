@@ -44,7 +44,7 @@ const getData = asyncHandler(async (req: Request, res: Response) => {
 
   if (req.user.sldcAdmin || req.user.zone === zone_id) {
     q = await db
-      .select({ time: load.time, value: load.load })
+      .select({ time: load.time, load: load.load })
       .from(load)
       .where(
         and(
@@ -67,7 +67,7 @@ const getData = asyncHandler(async (req: Request, res: Response) => {
   for (let i = 0; i < n; i++) {
     a[i] = {
       time: new Date(startDate.getTime() + i * 15 * 60 * 1000),
-      value: null,
+      load: null,
     };
   }
 
@@ -75,7 +75,7 @@ const getData = asyncHandler(async (req: Request, res: Response) => {
     const index = Math.floor(
       (q[i].time.getTime() - startDate.getTime()) / (1000 * 60 * 15),
     );
-    a[index].value = q[i].value;
+    a[index].load = q[i].load;
   }
 
   res.send(a);
@@ -83,35 +83,34 @@ const getData = asyncHandler(async (req: Request, res: Response) => {
 
 const latestData = asyncHandler(async (req: Request, res: Response) => {
   let zone: number = Number(req.query.zone) || -1;
-  let count: number =
-    (Number(req.query.count) || 1) > 0 ? Number(req.query.count) || 1 : 1;
 
-  if (req.isAuthenticated) {
-    // unauthorized return last 8 sum
+  const requested = Number(req.query.count);
+  let count = Number.isInteger(requested) && requested > 0 ? requested : 1;
+
+  if (!req.isAuthenticated) {
     count = 8;
     zone = -1;
   } else {
     if (!req.user.sldcAdmin && zone !== -1 && zone !== req.user.zone) {
-      res.status(401);
-      res.send({ error: 'Unauthorized' });
+      res.status(401).json({ success: false, error: 'Unauthorized' });
       return;
     }
   }
 
-  res.send(await getLatestData(zone, count));
+  const data = await getLatestData(zone, count);
+  res.status(200).json(data);
 });
 
 const latestDataAllZones = asyncHandler(async (req: Request, res: Response) => {
-  let count: number =
-    (Number(req.query.count) || 1) > 0 ? Number(req.query.count) || 1 : 1;
+  const requested = Number(req.query.count);
+  let count = Number.isInteger(requested) && requested > 0 ? requested : 1;
 
-  if (!req.isAuthenticated || !req.user.sldcAdmin) {
+  if (!req.isAuthenticated || !req.user?.sldcAdmin) {
     count = 1;
   }
 
   const q = await getLatestDataAllZones(count);
-
-  res.send(q);
+  res.status(200).json(q );
 });
 
 const getForecast = asyncHandler(async (req: Request, res: Response) => {
@@ -180,7 +179,7 @@ const getForecast = asyncHandler(async (req: Request, res: Response) => {
   for (let i = 0; i < n; i++) {
     a[i] = {
       time: new Date(startDate.getTime() + i * 15 * 60 * 1000),
-      value: null,
+      load: null,
     };
   }
 
@@ -189,7 +188,7 @@ const getForecast = asyncHandler(async (req: Request, res: Response) => {
       (new Date(q[i].time).getTime() - startDate.getTime()) / (1000 * 60 * 15),
     );
 
-    a[index].value = q[i].load;
+    a[index].load = q[i].load;
   }
 
   res.send(a);
@@ -292,17 +291,18 @@ const getDayAhead = asyncHandler(async (req: Request, res: Response) => {
   for (let i = 0; i < n; i++) {
     a[i] = {
       time: new Date(startDate.getTime() + i * 15 * 60 * 1000),
-      value: null,
+      load: null,
     };
   }
 
+  
   for (let i = 0; i < q.length; i++) {
-    const index = Math.floor(
-      (new Date(q[i].time).getTime() - startDate.getTime()) / (1000 * 60 * 15),
-    );
-
-    a[index].value = q[i].load;
-  }
+  const timeDiff = new Date(q[i].time).getTime() - startDate.getTime();
+  const index = Math.floor(timeDiff / (1000 * 60 * 15));
+  console.log({ dbTime: q[i].time, startDate, timeDiff, index });
+  if (index >= 0 && index < n) a[index].load = q[i].load;
+  else console.warn("Index out of range", index);
+}
 
   res.send(a);
 });
@@ -373,7 +373,7 @@ const getHourAhead = asyncHandler(async (req: Request, res: Response) => {
   for (let i = 0; i < n; i++) {
     a[i] = {
       time: new Date(startDate.getTime() + i * 15 * 60 * 1000),
-      value: null,
+      load: null,
     };
   }
 
@@ -382,7 +382,7 @@ const getHourAhead = asyncHandler(async (req: Request, res: Response) => {
       (new Date(q[i].time).getTime() - startDate.getTime()) / (1000 * 60 * 15),
     );
 
-    a[index].value = q[i].load;
+    a[index].load = q[i].load;
   }
 
   res.send(a);
@@ -466,7 +466,7 @@ const getMidTermData = asyncHandler(async (req: Request, res: Response) => {
   for (let i = 0; i < n; i++) {
     a[i] = {
       time: new Date(startDate.getTime() + i * 60 * 60 * 1000),
-      value: null,
+      load: null,
     };
   }
 
@@ -475,7 +475,7 @@ const getMidTermData = asyncHandler(async (req: Request, res: Response) => {
       (new Date(q[i].time).getTime() - startDate.getTime()) / (1000 * 60 * 60),
     );
 
-    a[index].value = q[i].load;
+    a[index].load = q[i].load;
   }
 
   res.send(a);

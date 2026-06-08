@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import { FileSpreadsheetIcon, Loader2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { toast } from '@/components/ui/use-toast.ts';
-import getJWTCookie from '@/utils/getJWTCookie.ts';
 import { useZoneMap } from '@/context/zoneMapContext';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/context/authContext';
@@ -25,13 +24,12 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { DateTime } from 'luxon';
-
-const baseURL = '/api';
+import { missingDataGet, fillMissingData } from '@/services/api/dataService';
 
 export default function MissingData() {
-  const fileInputRef = useRef(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [payload, setPayload] = useState<object[]>([]);
+  const [payload, setPayload] = useState<{ timestamp: string; [key: string]: string | number }[]>([]);
   const zoneMap = useZoneMap();
   const [uploading, setUploading] = useState<boolean | undefined>(undefined);
   const [inserted, setInserted] = useState<number | undefined>(undefined);
@@ -42,7 +40,7 @@ export default function MissingData() {
     DateTime.now().setZone('Asia/Kolkata').year.toString()
   );
   const [fetching, setFetching] = useState<boolean>(false);
-  const [missingData, setMissingData] = useState<MissingDataType[]>(null);
+  const [missingData, setMissingData] = useState<MissingDataType[] | null>(null);
 
   useEffect(() => {
     if (file) {
@@ -59,39 +57,39 @@ export default function MissingData() {
   }
 
   function handleFileButton() {
-    fileInputRef.current.click();
+    fileInputRef.current?.click();
   }
 
-  function handleInputChange(e) {
-    setFile(e.target.files[0]);
+  function handleInputChange(e: React.ChangeEvent<HTMLInputElement>) {
+    setFile(e.target?.files?.[0] || null);
   }
 
   function parseExcel(file: File) {
     const reader = new FileReader();
     reader.onload = (e) => {
-      const data = new Uint8Array(e.target.result);
+      if (!e.target) return;
+      const data = new Uint8Array(e.target.result as ArrayBuffer);
       const workbook = XLSX.read(data, { cellDates: true, raw: true });
       const sheetName = workbook.SheetNames[0];
       const sheet = workbook.Sheets[sheetName];
-      const json = XLSX.utils.sheet_to_json(sheet);
+      const json = XLSX.utils.sheet_to_json(sheet) as Record<string, unknown>[];
       preparePayload(json);
     };
     reader.readAsArrayBuffer(file);
   }
 
-  function preparePayload(data) {
+  function preparePayload(data: Record<string, unknown>[]) {
     if (!zoneMap.map) {
       toast({
         description: 'Unable to fetch zones',
       });
-
       return;
     }
-    const p: object[] = [];
+    const p: { timestamp: string; [key: string]: string | number }[] = [];
     const colMap = new Map<string, string>();
 
     Object.keys(data[0]).forEach((col) => {
-      const colName = data[0][col].split(' ')[0].toUpperCase();
+      const colName = (data[0][col] as string).split(' ')[0].toUpperCase();
 
       Object.keys(zoneMap.map!).forEach((z) => {
         if (colName === zoneMap.map![z]) {
@@ -105,17 +103,22 @@ export default function MissingData() {
     });
 
     for (let i = 1; i < data.length; i++) {
-      const r = {};
-      const t: Date = data[i][colMap.get('timestamp')].toISOString();
+      const r: { timestamp: string; [key: string]: string | number } = { timestamp: '' };
+      const timestampKey = colMap.get('timestamp');
+      if (!timestampKey) continue;
+      const t: Date = new Date(data[i][timestampKey] as string);
 
-      if (!t) {
+      if (!t || isNaN(t.getTime())) {
         continue;
       }
 
-      r['timestamp'] = t;
+      r['timestamp'] = t.toISOString();
 
-      Object.keys(zoneMap.map).forEach((z) => {
-        r[z] = data[i][colMap.get(zoneMap.map![z])];
+      Object.keys(zoneMap.map!).forEach((z) => {
+        const colKey = colMap.get(zoneMap.map![z]);
+        if (colKey) {
+          r[z] = data[i][colKey] as string | number;
+        }
       });
 
       p.push(r);
@@ -124,30 +127,20 @@ export default function MissingData() {
     setPayload(p);
   }
 
-  function handleUpload() {
+  async function handleUpload() {
     setUploading(true);
 
-    fetch(`${baseURL}/data/missing/fill`, {
-      mode: 'cors',
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: getJWTCookie(document.cookie),
-      },
-      body: JSON.stringify({ data: payload }),
-    })
-      .then((res) => res.json())
-      .then((res) => {
-        setUploading(false);
-        setInserted(res.inserted);
-        setUpdated(res.updated);
-      })
-      .catch((e) => {
-        setUploading(undefined);
-        toast({
-          description: 'Unable to upload data',
-        });
+    try {
+      const response = await fillMissingData(payload);
+      setUploading(false);
+      setInserted(response.inserted);
+      setUpdated(response.updated);
+    } catch (error) {
+      setUploading(undefined);
+      toast({
+        description: 'Unable to upload data',
       });
+    }
   }
 
   function handleYearInput(e: React.ChangeEvent<HTMLInputElement>) {
@@ -156,48 +149,34 @@ export default function MissingData() {
     }
   }
 
-  function handleMissingFetch() {
+  async function handleMissingFetch() {
     if (!month || !year) {
       toast({
         description: 'Please select month and year',
         duration: 4000,
       });
-
       return;
     }
 
     setFetching(true);
 
-    fetch(`${baseURL}/data/missing?month=${month}&year=${year}`, {
-      mode: 'cors',
-      credentials: 'include',
-    })
-      .then((res) => {
-        if (res.ok) {
-          return res.json();
-        } else {
-          toast({
-            variant: 'destructive',
-            description: 'Unable to fetch data',
-            duration: 4000,
-          });
-        }
-      })
-      .then((res) => {
-        if (!res) {
-          return;
-        }
-
-        setMissingData(res);
-      })
-      .catch(() => {
-        toast({
-          variant: 'destructive',
-          description: 'Unable to fetch data',
-          duration: 4000,
-        });
-      })
-      .finally(() => setFetching(false));
+    try {
+      const response = await missingDataGet(parseInt(year), parseInt(month));
+      // Map MissingDataPoint (date: Date) to MissingDataType (date: string)
+      const mapped = response.map((d) => ({
+        date: d.date instanceof Date ? d.date.toISOString() : String(d.date),
+        count: d.count,
+      }));
+      setMissingData(mapped);
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        description: 'Unable to fetch data',
+        duration: 4000,
+      });
+    } finally {
+      setFetching(false);
+    }
   }
 
   const monthSelector = (
@@ -219,9 +198,9 @@ export default function MissingData() {
           'October',
           'November',
           'December',
-        ].map((month, i) => (
+        ].map((monthName, i) => (
           <SelectItem key={i} value={(i + 1).toString()}>
-            {month}
+            {monthName}
           </SelectItem>
         ))}
       </SelectContent>
@@ -245,7 +224,7 @@ export default function MissingData() {
           {missingData.map((d, i) => (
             <TableRow key={i}>
               <TableCell className={'text-center'}>
-                {DateTime.fromISO(d.date).toFormat('d LLL yyyy')}
+                {DateTime.fromISO(d.date as unknown as string).toFormat('d LLL yyyy')}
               </TableCell>
               <TableCell className={'text-center'}>{d.count}</TableCell>
             </TableRow>
@@ -278,7 +257,7 @@ export default function MissingData() {
                 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
               }
               className={'hidden w-0 h-0'}
-              onChange={(e) => handleInputChange(e)}
+              onChange={handleInputChange}
             />
             <FileSpreadsheetIcon className={'w-4 h-4'} /> Select File
           </Button>

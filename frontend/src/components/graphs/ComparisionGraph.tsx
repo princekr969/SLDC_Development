@@ -6,25 +6,23 @@ import { DateRange } from 'react-day-picker';
 import { DateTime } from 'luxon';
 import { format } from 'date-fns';
 import { Calendar } from '../ui/calendar';
-import getJWTCookie from '@/utils/getJWTCookie';
 import * as Plot from '@observablehq/plot';
 import { MainGraphData } from '@/types/MainGraphData';
 import { useTheme } from '@/context/themeContext';
 import CircularToggle from '../CircularToggle';
 import GraphLegend from './GraphLegend';
+import { getData, getDayAhead, getHourAhead } from '@/services/api/dataService';
 
 interface ComparisionGraphProps {
   zone: number;
-  baseURL: string;
   width: number;
 }
 
 export default function ComparisionGraph({
   zone,
-  baseURL,
   width,
 }: ComparisionGraphProps) {
-  const graphRef = useRef();
+  const graphRef = useRef<HTMLDivElement | null>(null);
   const actualMin = useRef<number>(99999999);
   const actualMax = useRef<number>(0);
   const latestIndex = useRef<number>(-1);
@@ -64,97 +62,65 @@ export default function ComparisionGraph({
 
     start?.setHours(0, 0, 0, 0);
     end?.setHours(23, 59, 59, 0);
-    const actualFetch = fetch(
-      `${baseURL}/data/load?start=${start?.toISOString()}&end=${end?.toISOString()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
-    const dayAheadFetch = fetch(
-      `${baseURL}/data/forecast/dayAhead?start=${start?.toISOString()}&end=${end?.toISOString()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
-    const hourAheadFetch = fetch(
-      `${baseURL}/data/forecast/hourAhead?start=${start?.toISOString()}&end=${end?.toISOString()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
 
-    function fetchDemand() {
-      Promise.all([actualFetch, dayAheadFetch, hourAheadFetch])
-        .then((res) => Promise.all(res.map((r) => r.json())))
-        .then((data) => {
-          const [actualData, dayAheadData, hourAheadData] = data;
-          const values = [];
-          actualMin.current = 999999;
-          actualMax.current = 0;
-          latestIndex.current = -1;
-          yMinRef.current = 6000;
-          yMaxRef.current = 0;
+    const fetchDemand = async () => {
+      try {
+        const [actualResponse, dayAheadResponse, hourAheadResponse] = await Promise.all([
+          getData({ start: start?.toISOString(), end: end?.toISOString(), zone }),
+          getDayAhead({ start: start?.toISOString(), end: end?.toISOString(), zone }),
+          getHourAhead({ start: start?.toISOString(), end: end?.toISOString(), zone }),
+        ]);
 
-          for (let i = 0; i < data[0].length; i++) {
-            values.push({
-              time: DateTime.fromISO(actualData[i].time)
-                .setZone('Asia/Kolkata')
-                .toJSDate(),
-              actual: actualData[i].value,
-              dayAhead: dayAheadData[i].value,
-              hourAhead: hourAheadData[i].value,
-            });
+        const actualData = actualResponse;
+        const dayAheadData = dayAheadResponse;
+        const hourAheadData = hourAheadResponse;
 
-            if (actualData[i].value) {
-              actualMin.current = Math.min(
-                actualMin.current,
-                actualData[i].value!
-              );
-              actualMax.current = Math.max(
-                actualMax.current,
-                actualData[i].value!
-              );
-              latestIndex.current = i;
-              yMinRef.current = Math.min(yMinRef.current, actualData[i].value);
-              yMaxRef.current = Math.max(yMaxRef.current, actualData[i].value);
-            }
+        const values: MainGraphData[] = [];
+        actualMin.current = 999999;
+        actualMax.current = 0;
+        latestIndex.current = -1;
+        yMinRef.current = 6000;
+        yMaxRef.current = 0;
 
-            if (dayAheadData[i].value) {
-              yMinRef.current = Math.min(
-                yMinRef.current,
-                dayAheadData[i].value
-              );
-              yMaxRef.current = Math.max(
-                yMaxRef.current,
-                dayAheadData[i].value
-              );
-            }
+        for (let i = 0; i < actualData.length; i++) {
+          const actualLoad = actualData[i].load;
+          const dayAheadLoad = dayAheadData[i]?.load;
+          const hourAheadLoad = hourAheadData[i]?.load;
 
-            if (hourAheadData[i].value) {
-              yMinRef.current = Math.min(
-                yMinRef.current,
-                hourAheadData[i].value
-              );
-              yMaxRef.current = Math.max(
-                yMaxRef.current,
-                hourAheadData[i].value
-              );
-            }
+          values.push({
+            time: DateTime.fromISO(actualData[i].time as unknown as string)
+              .setZone('Asia/Kolkata')
+              .toJSDate(),
+            actual: actualLoad ?? null,
+            dayAhead: dayAheadLoad ?? null,
+            hourAhead: hourAheadLoad ?? null,
+            yesterday: null,
+          });
+
+          if (actualLoad !== null) {
+            actualMin.current = Math.min(actualMin.current, actualLoad);
+            actualMax.current = Math.max(actualMax.current, actualLoad);
+            latestIndex.current = i;
+            yMinRef.current = Math.min(yMinRef.current, actualLoad);
+            yMaxRef.current = Math.max(yMaxRef.current, actualLoad);
           }
 
-          setDemand(values);
-        })
-        .catch((err) => console.log(err));
-    }
+          if (dayAheadLoad !== null) {
+            yMinRef.current = Math.min(yMinRef.current, dayAheadLoad);
+            yMaxRef.current = Math.max(yMaxRef.current, dayAheadLoad);
+          }
+
+          if (hourAheadLoad !== null) {
+            yMinRef.current = Math.min(yMinRef.current, hourAheadLoad);
+            yMaxRef.current = Math.max(yMaxRef.current, hourAheadLoad);
+          }
+        }
+
+        setDemand(values);
+      } catch (err) {
+        console.log(err);
+      }
+    };
 
     fetchDemand();
 
@@ -317,7 +283,7 @@ export default function ComparisionGraph({
       ],
     });
 
-    graphRef.current.append(plot);
+    graphRef.current!.append(plot);
 
     plot.addEventListener('input', (e) => {
       if (plot.value) {

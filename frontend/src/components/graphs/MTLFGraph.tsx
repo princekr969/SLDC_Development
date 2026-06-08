@@ -5,15 +5,14 @@ import { useTheme } from '@/context/themeContext';
 import { format } from 'date-fns';
 import GraphLegend from './GraphLegend';
 import CircularToggle from '../CircularToggle';
-import getJWTCookie from '@/utils/getJWTCookie';
 import { DateTime } from 'luxon';
+import { getMidTermData } from '@/services/api/dataService';
 
 interface MTLFGraphProps {
   graphData?: MTLFGraphData[];
   zone?: number;
   startTime?: Date;
   endTime?: Date;
-  baseURL?: string;
   width: number;
   setLatestIndex: React.Dispatch<React.SetStateAction<number>>;
 }
@@ -23,11 +22,10 @@ export default function MTLFGraph({
   zone,
   startTime,
   endTime,
-  baseURL,
   width,
   setLatestIndex,
 }: MTLFGraphProps) {
-  const graphRef = useRef();
+  const graphRef = useRef<HTMLDivElement | null>(null);
   const actualMin = useRef<number>(99999999);
   const actualMax = useRef<number>(0);
   const latestIndex = useRef<number>(-1);
@@ -43,60 +41,44 @@ export default function MTLFGraph({
 
   useEffect(() => {
     if (!graphData) {
-      const weekAheadFetch = fetch(
-        `${baseURL}/data/forecast/mtlf?start=${startTime?.toISOString()}&end=${endTime?.toISOString()}&zone=${zone}&type=mtlf_week_ahead`,
-        {
-          mode: 'cors',
-          headers: {
-            Authorization: getJWTCookie(document.cookie),
-          },
-        }
-      );
+      const fetchDemand = async () => {
+        try {
+          const [weekAheadResponse] = await Promise.all([
+            getMidTermData({ start: startTime?.toISOString(), end: endTime?.toISOString(), zone: zone!, type: 'mtlf_week_ahead' }),
+          ]);
 
-      const fetchDemand = () => {
-        Promise.all([weekAheadFetch])
-          .then((res) => Promise.all(res.map((r) => r.json())))
-          .then((data) => {
-            const [ weekAheadData ] = data;
-            const values = [];
-            actualMin.current = 999999;
-            actualMax.current = 0;
-            latestIndex.current = -1;
-            yMinRef.current = 6000;
-            yMaxRef.current = 0;
+          const weekAheadData = weekAheadResponse;
 
-            for (let i = 0; i < data[0].length; i++) {
-              values.push({
-                time: DateTime.fromISO(weekAheadData[i].time)
-                  .setZone('Asia/Kolkata')
-                  .toJSDate(),
-                weekAhead: weekAheadData[i].value,
-              });
+          const values: MTLFGraphData[] = [];
+          actualMin.current = 999999;
+          actualMax.current = 0;
+          latestIndex.current = -1;
+          yMinRef.current = 6000;
+          yMaxRef.current = 0;
 
-              if (weekAheadData[i].value) {
-                actualMin.current = Math.min(
-                  actualMin.current,
-                  weekAheadData[i].value!
-                );
-                actualMax.current = Math.max(
-                  actualMax.current,
-                  weekAheadData[i].value!
-                );
-                latestIndex.current = i;
-                yMinRef.current = Math.min(
-                  yMinRef.current,
-                  weekAheadData[i].value!
-                );
-                yMaxRef.current = Math.max(
-                  yMaxRef.current,
-                  weekAheadData[i].value!
-                );
-              }
+          for (let i = 0; i < weekAheadData.length; i++) {
+            const weekAheadLoad = weekAheadData[i].load;
+
+            values.push({
+              time: DateTime.fromISO(weekAheadData[i].time as unknown as string)
+                .setZone('Asia/Kolkata')
+                .toJSDate(),
+              weekAhead: weekAheadLoad ?? null,
+            });
+
+            if (weekAheadLoad !== null) {
+              actualMin.current = Math.min(actualMin.current, weekAheadLoad);
+              actualMax.current = Math.max(actualMax.current, weekAheadLoad);
+              latestIndex.current = i;
+              yMinRef.current = Math.min(yMinRef.current, weekAheadLoad);
+              yMaxRef.current = Math.max(yMaxRef.current, weekAheadLoad);
             }
+          }
 
-            setDemand(values);
-          })
-          .catch((err) => console.log(err));
+          setDemand(values);
+        } catch (err) {
+          console.log(err);
+        }
       };
 
       fetchDemand();
@@ -264,7 +246,7 @@ export default function MTLFGraph({
       ],
     });
 
-    graphRef.current.append(plot);
+    graphRef.current!.append(plot);
 
     plot.addEventListener('input', (e) => {
       if (plot.value) {

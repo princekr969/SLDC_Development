@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
-import { signUpHandler } from '../services/adminService';
+import { createUser } from '@/services/api/adminService';
 import '../styles/AddUser.css';
 import { useNavigate } from 'react-router-dom';
 
@@ -55,15 +55,10 @@ export function AddUserForm({ zones, refreshData, onUserAdded }: { zones: ZoneMa
     const { firstName, email, password, lastName, isAdmin, zoneId } = values;
     
     try {
-      const response = await signUpHandler(email, password, firstName, lastName, isAdmin, zoneId);
-      if (response === 200) {
-        console.log(`Success, Created New User: ${email}`);
-        refreshData();
-        onUserAdded();
-        // navigate('/admin');
-      } else {
-        console.error('Error creating user');
-      }
+      await createUser(email, password, firstName, lastName, zoneId, false, false, isAdmin);
+      console.log(`Success, Created New User: ${email}`);
+      refreshData();
+      onUserAdded();
     } catch (error) {
       console.error('Error creating user:', error);
     }

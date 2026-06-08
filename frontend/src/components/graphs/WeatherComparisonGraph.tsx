@@ -6,18 +6,17 @@ import { DateRange } from 'react-day-picker';
 import { DateTime } from 'luxon';
 import { format } from 'date-fns';
 import { Calendar } from '../ui/calendar';
-import getJWTCookie from '@/utils/getJWTCookie';
 import * as Plot from '@observablehq/plot';
 import { WeatherGraphData } from '@/types/WeatherGraphData';
 import { useTheme } from '@/context/themeContext';
 import CircularToggle from '../CircularToggle';
 import GraphLegend from './GraphLegend';
+import { getData as getWeatherData, getDayAhead as getWeatherDayAhead, getHourAhead as getWeatherHourAhead } from '@/services/api/weatherService';
 
 interface WeatherComparisionGraphProps {
   zone: number;
   district: number,
   metric: string,
-  baseURL: string;
   width: number;
 }
 
@@ -25,10 +24,9 @@ export default function WeatherComparisionGraph({
   zone,
   district,
   metric,
-  baseURL,
   width,
 }: WeatherComparisionGraphProps) {
-  const graphRef = useRef();
+  const graphRef = useRef<HTMLDivElement | null>(null);
   const actualMin = useRef<number>(99999999);
   const actualMax = useRef<number>(0);
   const latestIndex = useRef<number>(-1);
@@ -69,90 +67,75 @@ export default function WeatherComparisionGraph({
     start?.setHours(0, 0, 0, 0);
     end?.setHours(23, 59, 59, 0);
 
-    const actualFetch = fetch(
-      `${baseURL}/weather/load?start=${start?.toISOString()}&end=${end?.toISOString()}&zone=${zone}&district=${district}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
-    const dayAheadFetch = fetch(
-      `${baseURL}/weather/forecast/dayAhead?start=${start?.toISOString()}&end=${end?.toISOString()}&zone=${zone}&district=${district}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
-    const hourAheadFetch = fetch(
-      `${baseURL}/weather/forecast/hourAhead?start=${start?.toISOString()}&end=${end?.toISOString()}&zone=${zone}&district=${district}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
+    const fetchDemand = async () => {
+      try {
+        const [actualResponse, dayAheadResponse, hourAheadResponse] = await Promise.all([
+          getWeatherData({ start: start?.toISOString(), end: end?.toISOString(), district }),
+          getWeatherDayAhead({ start: start?.toISOString(), end: end?.toISOString(), zone, district }),
+          getWeatherHourAhead({ start: start?.toISOString(), end: end?.toISOString(), zone, district }),
+        ]);
 
-    function fetchDemand() {
-      Promise.all([actualFetch, dayAheadFetch, hourAheadFetch])
-        .then((res) => Promise.all(res.map((r) => r.json())))
-        .then((data) => {
-          const [actualData, dayAheadData, hourAheadData] = data;
-          console.log(dayAheadData);
-          const values = [];
-          actualMin.current = 999999;
-          actualMax.current = 0;
-          latestIndex.current = -1;
-          yMinRef.current = Infinity; // Changed initial value
-          yMaxRef.current = -Infinity; // Changed initial value
+        const actualData = actualResponse;
+        const dayAheadData = dayAheadResponse;
+        const hourAheadData = hourAheadResponse;
 
-          for (let i = 0; i < actualData.length; i++) {
-            values.push({
-              time: DateTime.fromISO(actualData[i].time)
-                .setZone('Asia/Kolkata')
-                .toJSDate(),
-              actual: actualData[i].values,
-              dayAhead: dayAheadData[i]?.values, // Added optional chaining
-              hourAhead: hourAheadData[i]?.values, // Added optional chaining
-              yesterday: null,
-            });
+        console.log(dayAheadData);
+        const values: WeatherGraphData[] = [];
+        actualMin.current = 999999;
+        actualMax.current = 0;
+        latestIndex.current = -1;
+        yMinRef.current = Infinity;
+        yMaxRef.current = -Infinity;
 
-            if (actualData[i].values) {
-              const actualValue = actualData[i].values[metric];
-              if (actualValue !== null && actualValue !== undefined) {
-                actualMin.current = Math.min(actualMin.current, actualValue);
-                actualMax.current = Math.max(actualMax.current, actualValue);
-                latestIndex.current = i;
-                yMinRef.current = Math.min(yMinRef.current, actualValue);
-                yMaxRef.current = Math.max(yMaxRef.current, actualValue);
-              }
-            }
+        for (let i = 0; i < actualData.length; i++) {
+          const actualValues = actualData[i].values;
+          const dayAheadValues = dayAheadData[i]?.values;
+          const hourAheadValues = hourAheadData[i]?.values;
 
-            if (dayAheadData[i]?.values) {
-              const dayAheadValue = dayAheadData[i].values[metric];
-              if (dayAheadValue !== null && dayAheadValue !== undefined) {
-                yMinRef.current = Math.min(yMinRef.current, dayAheadValue);
-                yMaxRef.current = Math.max(yMaxRef.current, dayAheadValue);
-              }
-            }
+          values.push({
+            time: DateTime.fromISO(actualData[i].time as unknown as string)
+              .setZone('Asia/Kolkata')
+              .toJSDate(),
+            actual: actualValues,
+            dayAhead: dayAheadValues ?? null,
+            hourAhead: hourAheadValues ?? null,
+            yesterday: null,
+            dayAhead2: null,
+          });
 
-            if (hourAheadData[i]?.values) {
-              const hourAheadValue = hourAheadData[i].values[metric];
-              if (hourAheadValue !== null && hourAheadValue !== undefined) {
-                yMinRef.current = Math.min(yMinRef.current, hourAheadValue);
-                yMaxRef.current = Math.max(yMaxRef.current, hourAheadValue);
-              }
+          if (actualValues) {
+            const actualValue = actualValues[metric];
+            if (actualValue !== null && actualValue !== undefined) {
+              actualMin.current = Math.min(actualMin.current, actualValue);
+              actualMax.current = Math.max(actualMax.current, actualValue);
+              latestIndex.current = i;
+              yMinRef.current = Math.min(yMinRef.current, actualValue);
+              yMaxRef.current = Math.max(yMaxRef.current, actualValue);
             }
           }
 
-          setDemand(values);
-        })
-        .catch((err) => console.log(err));
-    }
+          if (dayAheadValues) {
+            const dayAheadValue = dayAheadValues[metric];
+            if (dayAheadValue !== null && dayAheadValue !== undefined) {
+              yMinRef.current = Math.min(yMinRef.current, dayAheadValue);
+              yMaxRef.current = Math.max(yMaxRef.current, dayAheadValue);
+            }
+          }
+
+          if (hourAheadValues) {
+            const hourAheadValue = hourAheadValues[metric];
+            if (hourAheadValue !== null && hourAheadValue !== undefined) {
+              yMinRef.current = Math.min(yMinRef.current, hourAheadValue);
+              yMaxRef.current = Math.max(yMaxRef.current, hourAheadValue);
+            }
+          }
+        }
+
+        setDemand(values);
+      } catch (err) {
+        console.log(err);
+      }
+    };
 
     fetchDemand();
 
@@ -317,7 +300,7 @@ export default function WeatherComparisionGraph({
       ],
     });
 
-    graphRef.current.append(plot);
+    graphRef.current!.append(plot);
 
     plot.addEventListener('input', (e) => {
       if (plot.value) {

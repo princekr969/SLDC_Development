@@ -27,13 +27,14 @@ import { Button } from '@/components/ui/button';
 import { CalendarRange } from 'lucide-react';
 import ComparisionGraph from '@/components/graphs/ComparisionGraph';
 import { cn } from '@/lib/utils';
+import { getZones } from '@/services/api/zoneService';
+import { getMidTermData } from '@/services/api/dataService';
 
 const screenWidth = window.screen.width;
-const baseURL = '/api';
 
 export default function MTLF() {
   const auth = useAuth();
-  const [zoneMap, setZoneMap] = useState<{ [key: number]: string }>({});
+  const [zoneMap, setZoneMap] = useState<{ [key: string]: string }>({});
   const [zone, setZone] = useState(auth.zone_id);
   const [loading, setLoading] = useState(true);
   const [demand, setDemand] = useState<MTLFGraphData[]>([]);
@@ -44,26 +45,31 @@ export default function MTLF() {
   const [groupedDemand, setGroupedDemand] = useState<{ [hour: number]: { [day: number]: number | null } }>({});
 
   useEffect(() => {
-    fetch(`${baseURL}/zone`, {
-      mode: 'cors',
-    })
-      .then((res) => res.json())
-      .then((data) => {
+    const fetchZoneMap = async () => {
+      try {
+        const response = await getZones();
+        const data = response;
         for (const key in data) {
-          const name = data[key].zone_name;
+          const name = data[Number(key)].zone_name;
           setZoneMap((prev) => ({ ...prev, [key]: name }));
         }
-        setLoading(false);
         Object.keys(data).map((key) => {
-          if (data[key].zone_name.toLowerCase() === 'total') {
+          if (data[Number(key)].zone_name.toLowerCase() === 'total') {
             setZone(Number(key));
           }
         });
-      });
+        setLoading(false);
+      } catch (error) {
+        console.error('Failed to fetch zones:', error);
+        setLoading(false);
+      }
+    };
+
+    fetchZoneMap();
   }, []);
 
   useEffect(() => {
-    if (zone === -1) {
+    if (zone < 1) {
       return;
     }
 
@@ -72,66 +78,54 @@ export default function MTLF() {
     const end = start.plus({ day: 7 }).minus({hour: 1});
     now = now.set({ minute: 15, second: 0, millisecond: 0 });
 
-    const weekAheadFetch = fetch(
-      `${baseURL}/data/forecast/mtlf?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}&type=mtlf_week_ahead`,
-      {
-        mode: 'cors',
-        credentials: 'include',
-      }
-    );
+    const fetchDemand = async () => {
+      try {
+        const response = await getMidTermData({
+          start: start.toUTC().toISO() || undefined,
+          end: end.toUTC().toISO() || undefined,
+          zone,
+          type: 'mtlf_week_ahead'
+        });
 
-    // const monthAheadFetch = fetch(
-    //     `${baseURL}/data/forecast/mtlf?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}&type=mtlf_month_ahead`,
-    //     {
-    //       mode: 'cors',
-    //       credentials: 'include',
-    //     }
-    //   );
+        const weekAheadData = response;
 
-    function fetchDemand() {
-      Promise.all([
-        weekAheadFetch,
-        // monthAheadFetch
-      ])
-        .then((res) => Promise.all(res.map((r) => r.json())))
-        .then((data) => {
-          const [weekAheadData] = data;
-          const values: MTLFGraphData[] = [];
-          yMaxRef.current = 0;
-          yMinRef.current = 10000;
-          const grouped: { [hour: number]: { [day: number]: number | null } } = {};
-    
-          for (let i = 0; i < weekAheadData.length; i++) {
-            const timeObj = DateTime.fromISO(weekAheadData[i].time).setZone('Asia/Kolkata');
-            
-            const date = timeObj.toJSDate();
-            const hour = timeObj.hour;
-            const dayDiff = Math.floor(timeObj.diff(DateTime.now().startOf('day'), 'days').days);
-    
-            if (dayDiff >= 0 && dayDiff < 7) {
-              if (!grouped[hour]) {
-                grouped[hour] = {};
-              }
-              grouped[hour][dayDiff] = weekAheadData[i].value ?? null;
+        const values: MTLFGraphData[] = [];
+        yMaxRef.current = 0;
+        yMinRef.current = 10000;
+        const grouped: { [hour: number]: { [day: number]: number | null } } = {};
+
+        for (let i = 0; i < weekAheadData.length; i++) {
+          const weekAheadLoad = weekAheadData[i].load;
+          const timeObj = DateTime.fromISO(weekAheadData[i].time as unknown as string).setZone('Asia/Kolkata');
+          
+          const date = timeObj.toJSDate();
+          const hour = timeObj.hour;
+          const dayDiff = Math.floor(timeObj.diff(DateTime.now().startOf('day'), 'days').days);
+  
+          if (dayDiff >= 0 && dayDiff < 7) {
+            if (!grouped[hour]) {
+              grouped[hour] = {};
             }
-    
-            values.push({
-              time: date,
-              weekAhead: weekAheadData[i].value,
-            });
-
-            if (weekAheadData[i].value) {
-              yMinRef.current = Math.min(yMinRef.current, weekAheadData[i].value);
-              yMaxRef.current = Math.max(yMaxRef.current, weekAheadData[i].value);
-            }
+            grouped[hour][dayDiff] = weekAheadLoad ?? null;
           }
-    
-          setGroupedDemand(grouped);
-          setDemand(values);
-        })
-        .catch((err) => console.log(err));
-    }
-    
+  
+          values.push({
+            time: date,
+            weekAhead: weekAheadLoad ?? null,
+          });
+
+          if (weekAheadLoad !== null) {
+            yMinRef.current = Math.min(yMinRef.current, weekAheadLoad);
+            yMaxRef.current = Math.max(yMaxRef.current, weekAheadLoad);
+          }
+        }
+  
+        setGroupedDemand(grouped);
+        setDemand(values);
+      } catch (err) {
+        console.log(err);
+      }
+    };
 
     fetchDemand();
 
@@ -196,12 +190,10 @@ export default function MTLF() {
     <div className={'flex'}>
       <ComparisionGraph
         zone={zone}
-        baseURL={baseURL}
         width={screenWidth / 2 - 25}
       />
       <ComparisionGraph
         zone={zone}
-        baseURL={baseURL}
         width={screenWidth / 2 - 25}
       />
     </div>

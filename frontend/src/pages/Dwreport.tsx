@@ -5,7 +5,6 @@ import capitalize from '@/utils/capitalize.ts';
 import { Skeleton } from '@/components/ui/skeleton.tsx';
 import { format } from 'date-fns';
 import { DateTime } from 'luxon';
-import getJWTCookie from '@/utils/getJWTCookie';
 import { WeatherGraphData } from '@/types/WeatherGraphData';
 import WeatherGraph from '@/components/graphs/WeatherGraph.tsx';
 import { Button } from '@/components/ui/button';
@@ -17,9 +16,10 @@ import { Calendar } from "@/components/ui/calendar";
 import { DateRange } from "react-day-picker";
 import { weatherReportExcel } from "@/services/weatherexcelService";
 import { weatherReportPdf } from "@/services/weatherPDFService";
+import { getZones } from '@/services/api/zoneService';
+import { getData, getDayAhead, getHourAhead } from '@/services/api/weatherService';
 
 const screenWidth = window.screen.width;
-const baseURL = '/api';
 
 export default function WeatherReport() {
     const auth = useAuth();
@@ -41,15 +41,15 @@ export default function WeatherReport() {
     const [comparision, setComparison] = useState<boolean>(false);
     const [hourAheadTableIndex, setHourAheadTableIndex] = useState<number[]>([]);
     const [latestIndex, setLatestIndex] = useState<number>(-1);
-    console.log(comparision);
     const [date, setDate] = useState<DateRange | undefined>({
         from: new Date(),
     });
 
     useEffect(() => {
-        fetch(`${baseURL}/zone`, { mode: 'cors' })
-            .then((res) => res.json())
-            .then((data) => {
+        const fetchZoneMap = async () => {
+            try {
+                const response = await getZones();
+                const data = response;
                 for (const key in data) {
                     const name = data[key].zone_name;
                     if (name.toLowerCase() === 'tpcodl') {
@@ -63,12 +63,17 @@ export default function WeatherReport() {
                     }
                 }
                 setLoading(false);
-            })
-            .catch(err => console.error("Failed to fetch zones:", err));
+            } catch (error) {
+                console.error('Failed to fetch zones:', error);
+                setLoading(false);
+            }
+        };
+
+        fetchZoneMap();
     }, []);
 
     useEffect(() => {
-        if (zone === -1 || metric === -1) return;
+        if (zone < 1) return;
 
         let start = date?.from
             ? DateTime.fromJSDate(date.from).setZone("Asia/Kolkata").startOf("day")
@@ -80,65 +85,54 @@ export default function WeatherReport() {
 
         let now = DateTime.now().setZone('Asia/Kolkata');
 
-        const actualLoadFetch = fetch(
-            `${baseURL}/weather/load?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}&district=${district}`,
-            { mode: 'cors', headers: { Authorization: getJWTCookie(document.cookie) } }
-        );
+        const fetchDemand = async () => {
+            try {
+                const [actualResponse, dayAheadResponse, hourAheadResponse, dayAheadFetch2Response] = await Promise.all([
+                    getData({ start: start.toUTC().toISO() || undefined, end: end.toUTC().toISO() || undefined, district }),
+                    getDayAhead({ start: start.toUTC().toISO() || undefined, end: end.plus({ hours: 24 }).toUTC().toISO() || undefined, zone, district }),
+                    getHourAhead({ start: start.toUTC().toISO() || undefined, end: end.toUTC().toISO() || undefined, zone, district }),
+                    getDayAhead({ start: start.toUTC().toISO() || undefined, end: end.toUTC().toISO() || undefined, zone, district }),
+                ]);
 
-        const dayAheadFetch = fetch(
-            `${baseURL}/weather/forecast/dayAhead?start=${start.toUTC().toISO()}&end=${end.plus({ hours: 24 }).toUTC().toISO()}&zone=${zone}`,
-            { mode: 'cors', headers: { Authorization: getJWTCookie(document.cookie) } }
-        );
+                const actualData = actualResponse;
+                const dayAheadData = dayAheadResponse;
+                const hourAheadData = hourAheadResponse;
+                const dayAheadFetch2 = dayAheadFetch2Response;
 
-        const dayAheadFetch2 = fetch(
-            `${baseURL}/weather/forecast/dayAhead?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}&district=${district}`,
-            { mode: 'cors', headers: { Authorization: getJWTCookie(document.cookie) } }
-        );
+                const values: WeatherGraphData[] = [];
+                const hourAheadTable: number[] = [];
+                let hourAheadCount = 0;
 
-        const hourAheadFetch = fetch(
-            `${baseURL}/weather/forecast/hourAhead?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}`,
-            { mode: 'cors', headers: { Authorization: getJWTCookie(document.cookie) } }
-        );
+                for (let i = 0; i < actualData.length; i++) {
+                    values.push({
+                        time: DateTime.fromISO(actualData[i].time as unknown as string).setZone('Asia/Kolkata').toJSDate(),
+                        actual: actualData[i].values,
+                        dayAhead: dayAheadData[i]?.values ?? null,
+                        hourAhead: hourAheadData[i]?.values ?? null,
+                        dayAhead2: dayAheadFetch2[i]?.values ?? null,
+                        yesterday: null,
+                    });
 
-        function fetchDemand() {
-            Promise.all([actualLoadFetch, dayAheadFetch, hourAheadFetch, dayAheadFetch2])
-                .then((res) => Promise.all(res.map((r) => r.json())))
-                .then((data) => {
-                    const [actualData, dayAheadData, hourAheadData, dayAheadFetch2] = data;
-
-                    const values: WeatherGraphData[] = [];
-                    const hourAheadTable = [];
-                    let hourAheadCount = 0;
-
-                    for (let i = 0; i < actualData.length; i++) {
-                        values.push({
-                            time: DateTime.fromISO(actualData[i].time).setZone('Asia/Kolkata').toJSDate(),
-                            actual: actualData[i].values,
-                            dayAhead: dayAheadData[i] ? dayAheadData[i].values : null,
-                            hourAhead: hourAheadData[i] ? hourAheadData[i].values : null,
-                            dayAhead2: dayAheadFetch2[i] ? dayAheadFetch2[i].values : null,
-                            yesterday: null,
-                        });
-
-                        if (
-                            now.toJSDate().toString() === values[i].time.toString() &&
-                            hourAheadCount < 12
-                        ) {
-                            hourAheadTable.push(i);
-                            now = now.plus({ minutes: 15 });
-                            hourAheadCount++;
-                        }
+                    if (
+                        now.toJSDate().toString() === values[i].time.toString() &&
+                        hourAheadCount < 12
+                    ) {
+                        hourAheadTable.push(i);
+                        now = now.plus({ minutes: 15 });
+                        hourAheadCount++;
                     }
+                }
 
-                    if (hourAheadCount < 12) {
-                        setHourAheadTableIndex([...Array(12).keys()].map((x) => x + 84));
-                    } else {
-                        setHourAheadTableIndex(hourAheadTable);
-                    }
-                    setDemand(values);
-                })
-                .catch((err) => console.log(err));
-        }
+                if (hourAheadCount < 12) {
+                    setHourAheadTableIndex([...Array(12).keys()].map((x) => x + 84));
+                } else {
+                    setHourAheadTableIndex(hourAheadTable);
+                }
+                setDemand(values);
+            } catch (error) {
+                console.log(error);
+            }
+        };
 
         fetchDemand();
 
@@ -271,14 +265,12 @@ export default function WeatherReport() {
                 zone={zone}
                 district={district}
                 metric={metric}
-                baseURL={baseURL}
                 width={screenWidth / 2 - 25}
             />
             <WeatherComparisionGraph
                 zone={zone}
                 district={district}
                 metric={metric}
-                baseURL={baseURL}
                 width={screenWidth / 2 - 25}
             />
         </div>
@@ -327,9 +319,7 @@ export default function WeatherReport() {
             <div className="flex gap-2 mt-4">
                 <Button
                     onClick={() => {
-                        console.log('Compare Period clicked');
                         setComparison(!comparision);
-                        console.log(comparision)
                     }}
                 >
                     <CalendarRange className="mr-1" /> Compare Period

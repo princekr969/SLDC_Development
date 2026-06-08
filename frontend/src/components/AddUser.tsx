@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Checkbox } from '@/components/ui/checkbox';
-import { signUpHandler } from '../services/adminService';
+import { createUser } from '@/services/api/adminService';
 import '../styles/AddUser.css'
 import {  useNavigate } from 'react-router-dom';
 const formSchema = z.object({
@@ -20,6 +20,14 @@ const formSchema = z.object({
   role: z.enum(['Staff', 'Supervisor']),
   zone: z.enum(['North', 'South', 'East', 'West']),
 });
+
+// Map zone name to zone ID
+const zoneNameToId: Record<string, number> = {
+  'North': 1,
+  'South': 2,
+  'East': 3,
+  'West': 4,
+};
 
 export function AddUserForm() {
   const navigate = useNavigate()
@@ -40,13 +48,13 @@ export function AddUserForm() {
     const { username, email, password, lastName, isAdmin, role, zone } = values;
 
     try {
-      const response = await signUpHandler(email, password, username, lastName, isAdmin, role, zone);
-      if (response === 200) {
-        console.log(`Success, Created New User:: ${email}`);
-        navigate('/admin');
-      } else {
-        console.error('Error creating user');
-      }
+      const zoneId = zoneNameToId[zone] || 1;
+      const isStaff = role === 'Staff';
+      const isSupervisor = role === 'Supervisor';
+
+      await createUser(email, password, username, lastName, zoneId, isStaff, isSupervisor, isAdmin);
+      console.log(`Success, Created New User: ${email}`);
+      navigate('/admin');
     } catch (error) {
       console.error('Error creating user:', error);
     }

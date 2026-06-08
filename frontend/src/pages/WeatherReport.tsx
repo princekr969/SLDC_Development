@@ -5,32 +5,16 @@ import capitalize from '@/utils/capitalize.ts';
 import { Skeleton } from '@/components/ui/skeleton.tsx';
 import { format } from 'date-fns';
 import { DateTime } from 'luxon';
-// import {
-//   Table,
-//   TableBody,
-//   TableCell,
-//   TableHead,
-//   TableHeader,
-//   TableRow,
-// } from '@/components/ui/table.tsx';
-import getJWTCookie from '@/utils/getJWTCookie';
-import { WeatherGraphData } from '@/types/WeatherGraphData';
-// import HomeGraph from '@/components/graphs/HomeGraph';
+import { WeatherGraphData, Weather } from '@/types/WeatherGraphData';
 import WeatherGraph from '@/components/graphs/WeatherGraph.tsx';
 import { Button } from '@/components/ui/button';
-// import { CalendarRange } from 'lucide-react';
-// import ComparisionGraph from '@/components/graphs/ComparisionGraph';
 import WeatherComparisionGraph from '@/components/graphs/WeatherComparisonGraph';
 import { cn } from '@/lib/utils';
-import { get } from 'http';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { CalendarRange } from 'lucide-react';
-import { dayEnd } from '@/utils/dates';
+import { getZones } from '@/services/api/zoneService';
+import { getData, getDayAhead, getHourAhead } from '@/services/api/weatherService';
 
 const screenWidth = window.screen.width;
-const baseURL = '/api';
-// let whichmetricMap='temperature';
-// const BLOCKS = 96;
 
 export default function WeatherReport() {
   const auth = useAuth();
@@ -40,13 +24,12 @@ export default function WeatherReport() {
     "humidity": "Humidity",
     "wind_speed": "Wind Speed",
     "surface_pressure": "Surface pressure",
-    // "wind_direction":"Wind Direction",
     "precipitation": "Precipitation",
   });
   const [whichMetricMap, setWhichMetricMap] = useState('temperature');
   const [districtMap, setDistrictMap] = useState<{ [key: string]: { [key: string]: string } }>({});
   const [zone, setZone] = useState(auth.zone_id || 1);
-  const [metric, setMetric] = useState("temperature");
+  const [metric, setMetric] = useState<keyof Weather>("temperature");
   const [district, setDistrict] = useState(1);
   const [loading, setLoading] = useState(true);
   const [demand, setDemand] = useState<WeatherGraphData[]>([]);
@@ -55,11 +38,10 @@ export default function WeatherReport() {
   const [latestIndex, setLatestIndex] = useState<number>(-1);
 
   useEffect(() => {
-    fetch(`${baseURL}/zone`, {
-      mode: 'cors',
-    })
-      .then((res) => res.json())
-      .then((data) => {
+    const fetchZoneMap = async () => {
+      try {
+        const response = await getZones();
+        const data = response;
         for (const key in data) {
           const name = data[key].zone_name;
           if (name.toLowerCase() === 'tpcodl') {
@@ -73,11 +55,17 @@ export default function WeatherReport() {
           }
         }
         setLoading(false);
-      })
+      } catch (error) {
+        console.error('Failed to fetch zones:', error);
+        setLoading(false);
+      }
+    };
+
+    fetchZoneMap();
   }, []);
 
   useEffect(() => {
-    if (zone === -1 || metric === -1) {
+    if (zone < 1) {
       return;
     }
     let now = DateTime.now().setZone('Asia/Kolkata');
@@ -92,88 +80,56 @@ export default function WeatherReport() {
     });
     let hourAheadCount = 0;
     now = now.set({ minute: 15, second: 0, millisecond: 0 });
-    const acutalLoadFetch = fetch(
-      `${baseURL}/weather/load?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}&district=${district}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
-    const dayAheadFetch = fetch(
-      `${baseURL}/weather/forecast/dayAhead?start=${start.toUTC().toISO()}&end=${end.plus({ hours: 24 }).toUTC().toISO()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
 
-    const dayAheadFetch2 = fetch(
-      `${baseURL}/weather/forecast/dayAhead?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}&district=${district}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
+    const fetchDemand = async () => {
+      try {
+        const [actualResponse, dayAheadResponse, hourAheadResponse, dayAheadFetch2Response] = await Promise.all([
+          getData({ start: start.toUTC().toISO() || undefined, end: end.toUTC().toISO() || undefined, district }),
+          getDayAhead({ start: start.toUTC().toISO() || undefined, end: end.plus({ hours: 24 }).toUTC().toISO() || undefined, zone, district }),
+          getHourAhead({ start: start.toUTC().toISO() || undefined, end: end.toUTC().toISO() || undefined, zone, district }),
+          getDayAhead({ start: start.toUTC().toISO() || undefined, end: end.toUTC().toISO() || undefined, zone, district }),
+        ]);
 
-    const hourAheadFetch = fetch(
-      `${baseURL}/weather/forecast/hourAhead?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
+        const actualData = actualResponse;
+        const dayAheadData = dayAheadResponse;
+        const hourAheadData = hourAheadResponse;
+        const dayAheadFetch2 = dayAheadFetch2Response;
 
-    function fetchDemand() {
-      Promise.all([acutalLoadFetch, dayAheadFetch, hourAheadFetch, dayAheadFetch2])
-        .then((res) => Promise.all(res.map((r) => r.json())))
-        .then((data) => {
-          const [actualData, dayAheadData, hourAheadData, dayAheadFetch2] = data;
-          console.log("hellooo", dayAheadFetch2)
-          console.log("dayahead: ", dayAheadData);
-          console.log("actual data: ", actualData);
-          console.log("HOurahead: ", hourAheadData);
-          const values = [];
-          const hourAheadTable = [];
-          for (let i = 0; i < actualData.length; i++) {
-            values.push({
-              time: DateTime.fromISO(actualData[i].time)
-                .setZone('Asia/Kolkata')
-                .toJSDate(),
-              actual: actualData[i].values,
-              dayAhead: dayAheadData[i] ? dayAheadData[i].values : null,
-              hourAhead: hourAheadData[i] ? hourAheadData[i].values : null,
-              dayAhead2: dayAheadFetch2[i] ? dayAheadFetch2[i].values : null,
-              yesterday: null,
-            });
+        const values: WeatherGraphData[] = [];
+        const hourAheadTable: number[] = [];
+        for (let i = 0; i < actualData.length; i++) {
+          values.push({
+            time: DateTime.fromISO(actualData[i].time as unknown as string)
+              .setZone('Asia/Kolkata')
+              .toJSDate(),
+            actual: actualData[i].values,
+            dayAhead: dayAheadData[i]?.values ?? null,
+            hourAhead: hourAheadData[i]?.values ?? null,
+            dayAhead2: dayAheadFetch2[i]?.values ?? null,
+            yesterday: null,
+          });
 
-            if (
-              now.toJSDate().toString() === values[i].time.toString() &&
-              hourAheadCount < 12
-            ) {
-              hourAheadTable.push(i);
-              now = now.plus({ minutes: 15 });
-              hourAheadCount++;
-            }
+          if (
+            now.toJSDate().toString() === values[i].time.toString() &&
+            hourAheadCount < 12
+          ) {
+            hourAheadTable.push(i);
+            now = now.plus({ minutes: 15 });
+            hourAheadCount++;
           }
+        }
 
-          if (hourAheadCount < 12) {
-            setHourAheadTableIndex([...Array(12).keys()].map((x) => x + 84));
-          } else {
-            setHourAheadTableIndex(hourAheadTable);
-          }
-          setDemand(values);
-          setLatestIndex(values.length - 1);
-        })
-        .catch((err) => console.log(err));
-    }
+        if (hourAheadCount < 12) {
+          setHourAheadTableIndex([...Array(12).keys()].map((x) => x + 84));
+        } else {
+          setHourAheadTableIndex(hourAheadTable);
+        }
+        setDemand(values);
+        setLatestIndex(values.length - 1);
+      } catch (err) {
+        console.log(err);
+      }
+    };
 
     fetchDemand();
 
@@ -218,7 +174,7 @@ export default function WeatherReport() {
         defaultValue={String(metric)}
         onValueChange={(v) => {
           setMetric(v);
-          setWhichMetricMap(v);  // <== assign key here
+          setWhichMetricMap(v);
         }}
         className="w-full"
       >
@@ -286,9 +242,9 @@ export default function WeatherReport() {
           Current Data {demand[latestIndex] ? format(demand[latestIndex]?.time, 'H:m') : ""}
         </div>
         <div className={'flex gap-2'}>
-          {currentValuesDiv('Actual', demand[latestIndex]?.actual[metric])}
-          {currentValuesDiv('Day Ahead', demand[latestIndex]?.dayAhead ? demand[latestIndex]?.dayAhead[metric] : null)}
-          {currentValuesDiv('Hour Ahead', demand[latestIndex]?.hourAhead ? demand[latestIndex]?.hourAhead[metric] : null)}
+          {currentValuesDiv('Actual', demand[latestIndex]?.actual?.[metric as keyof typeof demand[0]['actual']] ?? null)}
+          {currentValuesDiv('Day Ahead', demand[latestIndex]?.dayAhead?.[metric as keyof typeof demand[0]['actual']] ?? null)}
+          {currentValuesDiv('Hour Ahead', demand[latestIndex]?.hourAhead?.[metric as keyof typeof demand[0]['actual']] ?? null)}
         </div>
       </div>
     ) : (
@@ -300,13 +256,13 @@ export default function WeatherReport() {
       <WeatherComparisionGraph
         zone={zone}
         district={district}
-        baseURL={baseURL}
+        metric={metric}
         width={screenWidth / 2 - 25}
       />
       <WeatherComparisionGraph
         zone={zone}
         district={district}
-        baseURL={baseURL}
+        metric={metric}
         width={screenWidth / 2 - 25}
       />
     </div>
@@ -332,7 +288,7 @@ export default function WeatherReport() {
           {metricOption}
           {zoneOption}
           {districtOption}
-          {/* {currentValues} */}
+          {currentValues}
         </div>
         {comparision && (
           <Button variant={'destructive'} onClick={() => setComparison(false)}>
@@ -342,12 +298,6 @@ export default function WeatherReport() {
       </div>
 
       {graph}
-
-      {/* <div>
-        <Button onClick={() => setComparison(!comparision)}>
-          <CalendarRange className={'mr-1'} /> Compare Period
-        </Button>
-      </div> */}
 
       <div className={'flex justify-around gap-4 mt-8 mb-4 justify-center'}>
         <div className={'border-2 rounded pt-1 px-1'}>
@@ -361,7 +311,7 @@ export default function WeatherReport() {
             </TableHeader>
             <TableBody>
               {demand.map((d) => (
-                <TableRow key={d.time}>
+                <TableRow key={d.time.toString()}>
                   <TableCell>
                     {format(
                       d.time,
@@ -383,30 +333,6 @@ export default function WeatherReport() {
             </TableBody>
           </Table>
         </div>
-
-        {/* <div className={'border-2 rounded pt-1 px-1'}>
-          <h2 className={'text-center'}>Week Ahead Forecast</h2>
-          <Table containerClassName={'max-h-[40vh] w-[45vw]'}>
-            <TableHeader className={'sticky'}>
-              <TableRow>
-                <TableHead>Day</TableHead>
-                <TableHead>{capitalize(metricMap[metric] || '')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {hourAheadTableIndex.map((i) => (
-                <TableRow key={i}>
-                  <TableCell>
-                    {format(demand[i].time, 'EEEE')}
-                  </TableCell>
-                  <TableCell>
-                    {demand[i].hourAhead && demand[i].hourAhead[metric] ? demand[i].hourAhead[metric] : '-'}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div> */}
       </div>
     </div>
   );

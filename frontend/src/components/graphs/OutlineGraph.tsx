@@ -1,8 +1,9 @@
 import AreaChart from 'react-apexcharts';
 import { Load } from '@/types/Load.ts';
+import {LoadDataPoint} from '@/services/api/dataService';
 
 interface OutlineGraphProps {
-  data: Load[];
+  data: LoadDataPoint[];
   color?: string | '';
   gradientColor?: string | '';
 }
