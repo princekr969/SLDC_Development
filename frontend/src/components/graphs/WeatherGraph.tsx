@@ -5,18 +5,17 @@ import { useTheme } from '@/context/themeContext';
 import { format } from 'date-fns';
 import GraphLegend from './GraphLegend';
 import CircularToggle from '../CircularToggle';
-import getJWTCookie from '@/utils/getJWTCookie';
 import { DateTime } from 'luxon';
-import { off } from 'process';
+import { getData as getWeatherData, getDayAhead as getWeatherDayAhead, getHourAhead as getWeatherHourAhead } from '@/services/api/weatherService';
+import {Weather} from '@/types/WeatherGraphData';
 
 interface WeatherGraphProps {
   graphData?: WeatherGraphData[];
   district: number;
-  metric: string;
+  metric: keyof Weather;
   zone?: number;
   startTime?: Date;
   endTime?: Date;
-  baseURL?: string;
   width: number;
   setLatestIndex: React.Dispatch<React.SetStateAction<number>>;
   whichMetricMap: string;
@@ -29,12 +28,11 @@ export default function WeatherGraph({
   zone,
   startTime,
   endTime,
-  baseURL,
   width,
   setLatestIndex,
   whichMetricMap,
 }: WeatherGraphProps) {
-  const graphRef = useRef();
+  const graphRef = useRef<HTMLDivElement | null>(null);
   const actualMin = useRef<number>(99999999);
   const actualMax = useRef<number>(0);
   const latestIndex = useRef<number>(-1);
@@ -56,105 +54,65 @@ export default function WeatherGraph({
   useEffect(() => {
     console.log("data2", graphData)
     if (graphData?.length == 0) {
-      const actualFetch = fetch(
-        `${baseURL}/weather/load?start=${startTime?.toISOString()}&end=${endTime?.toISOString()}&zone=${zone}&district=${district}`,
-        {
-          mode: 'cors',
-          headers: {
-            Authorization: getJWTCookie(document.cookie),
-          },
-        }
-      );
+      const fetchDemand = async () => {
+        try {
+          const [actualResponse, dayAheadResponse, hourAheadResponse] = await Promise.all([
+            getWeatherData({ start: startTime?.toISOString(), end: endTime?.toISOString(), district }),
+            getWeatherDayAhead({ start: startTime?.toISOString(), end: endTime?.toISOString(), zone: zone!, district }),
+            getWeatherHourAhead({ start: startTime?.toISOString(), end: endTime?.toISOString(), zone: zone!, district }),
+          ]);
 
-      const dayAheadFetch = fetch(
-        `${baseURL}/weather/forecast/dayAhead?start=${startTime?.toISOString()}&end=${endTime?.toISOString()}&zone=${zone}`,
-        {
-          mode: 'cors',
-          headers: {
-            Authorization: getJWTCookie(document.cookie),
-          },
-        }
-      );
-      const hourAheadFetch = fetch(
-        `${baseURL}/weather/forecast/hourAhead?start=${startTime?.toISOString()}&end=${endTime?.toISOString()}&zone=${zone}`,
-        {
-          mode: 'cors',
-          headers: {
-            Authorization: getJWTCookie(document.cookie),
-          },
-        }
-      );
+          const actualData = actualResponse;
+          const dayAheadData = dayAheadResponse;
+          const hourAheadData = hourAheadResponse;
 
-      const fetchDemand = () => {
-        Promise.all([actualFetch, dayAheadFetch, hourAheadFetch])
-          .then((res) => Promise.all(res.map((r) => r.json())))
-          .then((data) => {
-            const [actualData, dayAheadData, hourAheadData] = data;
-            const values = [];
-            actualMin.current = 999999;
-            actualMax.current = 0;
-            latestIndex.current = -1;
-            yMinRef.current = 6000;
-            yMaxRef.current = 0;
+          const values: WeatherGraphData[] = [];
+          actualMin.current = 999999;
+          actualMax.current = 0;
+          latestIndex.current = -1;
+          yMinRef.current = 6000;
+          yMaxRef.current = 0;
 
-            for (let i = 0; i < data[0].length; i++) {
-              values.push({
-                time: DateTime.fromISO(actualData[i].time)
-                  .setZone('Asia/Kolkata')
-                  .toJSDate(),
-                actual: actualData[i].values,
-                dayAhead: dayAheadData[i] ? dayAheadData[i].values : null,
-                hourAhead: hourAheadData[i] ? hourAheadData[i].values : null,
-                yesterday: null,
-              });
+          for (let i = 0; i < actualData.length; i++) {
+            const actualValues = actualData[i].values;
+            const dayAheadValues = dayAheadData[i]?.values;
+            const hourAheadValues = hourAheadData[i]?.values;
 
-              if (actualData[i].values) {
-                actualMin.current = Math.min(
-                  actualMin.current,
-                  actualData[i].values[metric]!
-                );
-                actualMax.current = Math.max(
-                  actualMax.current,
-                  actualData[i].values[metric]!
-                );
-                latestIndex.current = i;
-                yMinRef.current = Math.min(
-                  yMinRef.current,
-                  actualData[i].values[metric]!
-                );
-                yMaxRef.current = Math.max(
-                  yMaxRef.current,
-                  actualData[i].values[metric]!
-                );
-              }
+            values.push({
+              time: DateTime.fromISO(actualData[i].time as unknown as string)
+                .setZone('Asia/Kolkata')
+                .toJSDate(),
+              actual: actualValues,
+              dayAhead: dayAheadValues ?? null,
+              hourAhead: hourAheadValues ?? null,
+              yesterday: null,
+              dayAhead2: null,
+            });
 
-              if (dayAheadData[i].values) {
-                yMinRef.current = Math.min(
-                  yMinRef.current,
-                  dayAheadData[i].values[metric]!
-                );
-                yMaxRef.current = Math.max(
-                  yMaxRef.current,
-                  dayAheadData[i].values[metric]!
-                );
-              }
-
-              if (hourAheadData[i].values) {
-                yMinRef.current = Math.min(
-                  yMinRef.current,
-                  hourAheadData[i].values[metric]!
-                );
-                yMaxRef.current = Math.max(
-                  yMaxRef.current,
-                  hourAheadData[i].values[metric]!
-                );
-              }
-
+            if (actualValues && actualValues[metric] !== null && actualValues[metric] !== undefined) {
+              actualMin.current = Math.min(actualMin.current, actualValues[metric]!);
+              actualMax.current = Math.max(actualMax.current, actualValues[metric]!);
+              latestIndex.current = i;
+              yMinRef.current = Math.min(yMinRef.current, actualValues[metric]!);
+              yMaxRef.current = Math.max(yMaxRef.current, actualValues[metric]!);
             }
-            setDemand(values);
-          })
-          .catch((err) => console.log(err));
+
+            if (dayAheadValues && dayAheadValues[metric] !== null && dayAheadValues[metric] !== undefined) {
+              yMinRef.current = Math.min(yMinRef.current, dayAheadValues[metric]!);
+              yMaxRef.current = Math.max(yMaxRef.current, dayAheadValues[metric]!);
+            }
+
+            if (hourAheadValues && hourAheadValues[metric] !== null && hourAheadValues[metric] !== undefined) {
+              yMinRef.current = Math.min(yMinRef.current, hourAheadValues[metric]!);
+              yMaxRef.current = Math.max(yMaxRef.current, hourAheadValues[metric]!);
+            }
+          }
+          setDemand(values);
+        } catch (err) {
+          console.log(err);
+        }
       };
+
       console.log("in")
       fetchDemand();
       console.log("out")
@@ -162,7 +120,7 @@ export default function WeatherGraph({
       const interval = setInterval(fetchDemand, 60000);
 
       return () => clearInterval(interval);
-    } else {
+    } else if (graphData) {
       actualMin.current = 999999;
       actualMax.current = 0;
       latestIndex.current = -1;
@@ -170,7 +128,7 @@ export default function WeatherGraph({
       yMaxRef.current = 0;
 
       for (let i = 0; i < graphData.length; i++) {
-        if (graphData[i].actual[metric]!) {
+        if (graphData[i].actual?.[metric] != null) {
           actualMin.current = Math.min(actualMin.current, graphData[i].actual![metric]!);
           actualMax.current = Math.max(actualMax.current, graphData[i].actual![metric]!);
           latestIndex.current = i;
@@ -178,17 +136,17 @@ export default function WeatherGraph({
           yMaxRef.current = Math.max(yMaxRef.current, graphData[i].actual![metric]!);
         }
 
-        if (graphData[i].dayAhead) {
+        if (graphData[i].dayAhead?.[metric] != null) {
           yMinRef.current = Math.min(yMinRef.current, graphData[i].dayAhead![metric]!);
           yMaxRef.current = Math.max(yMaxRef.current, graphData[i].dayAhead![metric]!);
         }
 
-        if (graphData[i].hourAhead) {
+        if (graphData[i].hourAhead?.[metric] != null) {
           yMinRef.current = Math.min(yMinRef.current, graphData[i].hourAhead![metric]!);
           yMaxRef.current = Math.max(yMaxRef.current, graphData[i].hourAhead![metric]!);
         }
 
-        if (graphData[i].dayAhead2) {
+        if (graphData[i].dayAhead2?.[metric] != null) {
           yMinRef.current = Math.min(yMinRef.current, graphData[i].dayAhead2![metric]!);
           yMaxRef.current = Math.max(yMaxRef.current, graphData[i].dayAhead2![metric]!);
         }
@@ -377,7 +335,7 @@ export default function WeatherGraph({
       ],
     });
 
-    graphRef.current.append(plot);
+    graphRef.current!.append(plot);
 
     plot.addEventListener('input', (e) => {
       if (plot.value) {
@@ -390,13 +348,13 @@ export default function WeatherGraph({
 
     if (!graphHover && demand.length > 0) {
       setActualLoadPointed(
-        latestIndex.current > -1 ? demand[latestIndex.current].actual[metric] : null
+        latestIndex.current > -1 ? demand[latestIndex.current].actual?.[metric] ?? null : null
       );
       setDayAheadPointed(
-        latestIndex.current > -1 ? demand[latestIndex.current].dayAhead2[metric] : null
+        latestIndex.current > -1 ? demand[latestIndex.current].dayAhead2?.[metric] ?? null : null
       );
       setHourAheadPointed(
-        latestIndex.current > -1 ? demand[latestIndex.current].hourAhead : null
+        latestIndex.current > -1 ? demand[latestIndex.current].hourAhead?.[metric] ?? null : null
       );
     }
 

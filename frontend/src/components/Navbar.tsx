@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth, useAuthDispatch } from '../context/authContext.tsx';
-import { verifyToken } from '@/services/authService.tsx';
+import { verifyToken } from '@/services/api/authService';
 import { ThemeToggle } from '@/components/ThemeToggle.tsx';
 import {
   NavigationMenu,
@@ -18,14 +18,18 @@ export default function Navbar() {
   const authDispatch = useAuthDispatch();
 
   useEffect(() => {
-    verifyToken().then((res) => {
-      if (res != null) {
-        authDispatch({ type: 'SET_AUTH', payload: true });
-        authDispatch({ type: 'SET_EMAIL', payload: res.email });
-        authDispatch({ type: 'SET_ADMIN', payload: res.isAdmin });
-        authDispatch({ type: 'SET_ZONE', payload: res.zone_id });
-      }
-    });
+    verifyToken()
+      .then((res) => {
+        if (res != null) {
+          authDispatch({ type: 'SET_AUTH', payload: true });
+          authDispatch({ type: 'SET_EMAIL', payload: String(res.email ?? '') });
+          authDispatch({ type: 'SET_ADMIN', payload: Boolean(res.isAdmin) });
+          authDispatch({ type: 'SET_ZONE', payload: Number(res.zone_id ?? -2) });
+        }
+      })
+      .catch(() => {
+        // Token invalid or expired
+      });
   }, []);
 
   return (
@@ -39,88 +43,72 @@ export default function Navbar() {
           <NavigationMenu>
             <NavigationMenuList>
               {authContext.isAdmin && (
-                <Link to="/admin">
-                  <NavigationMenuLink className={navigationMenuTriggerStyle()}>
-                    Admin Panel
-                  </NavigationMenuLink>
-                </Link>
+                <NavigationMenuItem>
+                  <Link to="/admin">
+                    <NavigationMenuLink className={navigationMenuTriggerStyle()}>
+                      Admin Panel
+                    </NavigationMenuLink>
+                  </Link>
+                </NavigationMenuItem>
               )}
 
               {authContext.auth ? (
                 <>
-                  <Link to={'/forecast'}>
-                    <NavigationMenuLink className={navigationMenuTriggerStyle()}>
-                      Forecast
-                    </NavigationMenuLink>
-                  </Link>
-                  <Link to={'/weather'}>
-                    <NavigationMenuLink className={navigationMenuTriggerStyle()}>
-                      Weather
-                    </NavigationMenuLink>
-                  </Link>
-                  <Link to={'/mtlf'}>
-                    <NavigationMenuLink className={navigationMenuTriggerStyle()}>
-                      MTLF
-                    </NavigationMenuLink>
-                  </Link>
+                  <NavigationMenuItem>
+                    <Link to="/forecast">
+                      <NavigationMenuLink className={navigationMenuTriggerStyle()}>
+                        Forecast
+                      </NavigationMenuLink>
+                    </Link>
+                  </NavigationMenuItem>
+                  <NavigationMenuItem>
+                    <Link to="/weather">
+                      <NavigationMenuLink className={navigationMenuTriggerStyle()}>
+                        Weather
+                      </NavigationMenuLink>
+                    </Link>
+                  </NavigationMenuItem>
+                  <NavigationMenuItem>
+                    <Link to="/mtlf">
+                      <NavigationMenuLink className={navigationMenuTriggerStyle()}>
+                        MTLF
+                      </NavigationMenuLink>
+                    </Link>
+                  </NavigationMenuItem>
                   <NavigationMenuItem>
                     <NavigationMenuTrigger>Reports</NavigationMenuTrigger>
                     <NavigationMenuContent>
                       <ul className="p-4 w-[10rem]">
                         <li className="py-1">
-                          <NavigationMenuLink>
-                            <Link to="/dailyReport">Daily Report</Link>
-                          </NavigationMenuLink>
+                          <Link to="/dailyReport">Daily Report</Link>
                         </li>
                         <li className="py-1">
-                          <NavigationMenuLink>
-                            <Link to="/weatherReport">weather Report</Link>
-                          </NavigationMenuLink>
+                          <Link to="/weatherReport">Weather Report</Link>
                         </li>
                       </ul>
                     </NavigationMenuContent>
                   </NavigationMenuItem>
 
-                  {/* <NavigationMenuItem>
-                    <NavigationMenuTrigger>Profile</NavigationMenuTrigger>
-                    <NavigationMenuContent>
-                      <ul className="p-4 w-[9rem]">
-                        <li className="py-1">
-                          <NavigationMenuLink>
-                            <Link to="/profile">Settings</Link>
-                          </NavigationMenuLink>
-                        </li>
-                        <li className="py-1">
-                          <NavigationMenuLink>
-                            <Link to="/logout">Logout</Link>
-                          </NavigationMenuLink>
-                        </li>
-                      </ul>
-                    </NavigationMenuContent>
-                  </NavigationMenuItem> */}
+                  <NavigationMenuItem>
+                    <Link to="/missingData">
+                      <NavigationMenuLink className={navigationMenuTriggerStyle()}>
+                        Missing Data
+                      </NavigationMenuLink>
+                    </Link>
+                  </NavigationMenuItem>
 
-                  <Link to={'/missingData'}>
-                    <NavigationMenuLink
-                      className={navigationMenuTriggerStyle()}
-                    >
-                      Missing Data
-                    </NavigationMenuLink>
-                  </Link>
-
-                  <Link to="/logout">
-                    <NavigationMenuLink
-                      className={navigationMenuTriggerStyle()}
-                    >
-                      Logout
-                    </NavigationMenuLink>
-                  </Link>
+                  <NavigationMenuItem>
+                    <Link to="/logout">
+                      <NavigationMenuLink className={navigationMenuTriggerStyle()}>
+                        Logout
+                      </NavigationMenuLink>
+                    </Link>
+                  </NavigationMenuItem>
                 </>
               ) : (
                 <NavigationMenuItem>
                   <Link to="/login">
-                    <NavigationMenuLink
-                      className={`mr-4 ${navigationMenuTriggerStyle()}`}
-                    >
+                    <NavigationMenuLink className={`mr-4 ${navigationMenuTriggerStyle()}`}>
                       Login
                     </NavigationMenuLink>
                   </Link>

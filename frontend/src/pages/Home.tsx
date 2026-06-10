@@ -19,14 +19,15 @@ import { Button } from '@/components/ui/button';
 import { CalendarRange } from 'lucide-react';
 import ComparisionGraph from '@/components/graphs/ComparisionGraph';
 import { cn } from '@/lib/utils';
+import { getZones } from '@/services/api/zoneService';
+import { getData, getDayAhead, getHourAhead } from '@/services/api/dataService';
 
 const screenWidth = window.screen.width;
-const baseURL = '/api';
 const BLOCKS = 96;
 
 export default function Home() {
   const auth = useAuth();
-  const [zoneMap, setZoneMap] = useState<{ string: string }>({});
+  const [zoneMap, setZoneMap] = useState<{ [key: string]: string }>({});
   const [zone, setZone] = useState(auth.zone_id);
   const [loading, setLoading] = useState(true);
   const [demand, setDemand] = useState<MainGraphData[]>([]);
@@ -35,26 +36,31 @@ export default function Home() {
   const [latestIndex, setLatestIndex] = useState<number>(-1);
 
   useEffect(() => {
-    fetch(`${baseURL}/zone`, {
-      mode: 'cors',
-    })
-      .then((res) => res.json())
-      .then((data) => {
+    const fetchZoneMap = async () => {
+      try {
+        const response = await getZones();
+        const data = response;
         for (const key in data) {
-          const name = data[key].zone_name;
+          const name = data[Number(key)].zone_name;
           setZoneMap((prev) => ({ ...prev, [key]: name }));
         }
-        setLoading(false);
         Object.keys(data).map((key) => {
-          if (data[key].zone_name.toLowerCase() === 'total') {
+          if (data[Number(key)].zone_name.toLowerCase() === 'total') {
             setZone(Number(key));
           }
         });
-      });
+        setLoading(false);
+      } catch (error) {
+        console.error('Failed to fetch zones:', error);
+        setLoading(false);
+      }
+    };
+
+    fetchZoneMap();
   }, []);
 
   useEffect(() => {
-    if (zone === -1) {
+    if (zone < 1) {
       return;
     }
 
@@ -69,83 +75,61 @@ export default function Home() {
     });
     let hourAheadCount = 0;
     now = now.set({ minute: 15, second: 0, millisecond: 0 });
-    // console.log(start, end)
-    const acutalLoadFetch = fetch(
-      `${baseURL}/data/load?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        credentials: 'include',
-      }
-    );
-    const dayAheadFetch = fetch(
-      `${baseURL}/data/forecast/dayAhead?start=${start.toUTC().toISO()}&end=${end.plus({ hours: 24 }).toUTC().toISO()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        credentials: 'include',
-      }
-    );
-    const hourAheadFetch = fetch(
-      `${baseURL}/data/forecast/hourAhead?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        credentials: 'include',
-      }
-    );
-    const yesterdayFetch = fetch(
-      `${baseURL}/data/load?start=${start.minus({ hours: 24 }).toUTC().toISO()}&end=${end.minus({ hours: 24 }).toUTC().toISO()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        credentials: 'include',
-      }
-    );
 
-    function fetchDemand() {
-      Promise.all([
-        acutalLoadFetch,
-        dayAheadFetch,
-        hourAheadFetch,
-        yesterdayFetch,
-      ])
-        .then((res) => Promise.all(res.map((r) => r.json())))
-        .then((data) => {
-          const [actualData, dayAheadData, hourAheadData, yesterdayData] = data;
-          const values = [];
-          const hourAheadTable = [];
-          console.log("actual", actualData);
-          console.log("day ahead", dayAheadData);
-          console.log("hour ahead", hourAheadData);
-          console.log("yesterday", yesterdayData);
-          for (let i = 0; i < actualData.length; i++) {
-            values.push({
-              time: DateTime.fromISO(actualData[i].time)
-                .setZone('Asia/Kolkata')
-                .toJSDate(),
-              actual: actualData[i].value,
-              dayAhead: dayAheadData[i].value,
-              hourAhead: hourAheadData[i].value,
-              yesterday: yesterdayData[i].value,
-            });
+    const fetchDemand = async () => {
+      try {
+        const [actualResponse, dayAheadResponse, hourAheadResponse, yesterdayResponse] = await Promise.all([
+          getData({ start: start.toUTC().toISO() || undefined, end: end.toUTC().toISO() || undefined, zone }),
+          getDayAhead({ start: start.toUTC().toISO() || undefined, end: end.plus({ hours: 24 }).toUTC().toISO() || undefined, zone }),
+          getHourAhead({ start: start.toUTC().toISO() || undefined, end: end.toUTC().toISO() || undefined, zone }),
+          getData({ start: start.minus({ hours: 24 }).toUTC().toISO() || undefined, end: end.minus({ hours: 24 }).toUTC().toISO() || undefined, zone }),
+        ]);
 
-            if (
-              now.toJSDate().toString() === values[i].time.toString() &&
-              hourAheadCount < 12
-            ) {
-              hourAheadTable.push(i);
-              now = now.plus({ minutes: 15 });
-              hourAheadCount++;
-            }
+        const actualData = actualResponse;
+        const dayAheadData = dayAheadResponse;
+        const hourAheadData = hourAheadResponse;
+        const yesterdayData = yesterdayResponse ;
+
+        const values: MainGraphData[] = [];
+        const hourAheadTable: number[] = [];
+
+        for (let i = 0; i < actualData.length; i++) {
+          const actualLoad = actualData[i].load;
+          const dayAheadLoad = dayAheadData[i]?.load;
+          const hourAheadLoad = hourAheadData[i]?.load;
+          const yesterdayLoad = yesterdayData[i]?.load;
+
+          values.push({
+            time: DateTime.fromISO(actualData[i].time as unknown as string)
+              .setZone('Asia/Kolkata')
+              .toJSDate(),
+            actual: actualLoad ?? null,
+            dayAhead: dayAheadLoad ?? null,
+            hourAhead: hourAheadLoad ?? null,
+            yesterday: yesterdayLoad ?? null,
+          });
+
+          if (
+            now.toJSDate().toString() === values[i].time.toString() &&
+            hourAheadCount < 12
+          ) {
+            hourAheadTable.push(i);
+            now = now.plus({ minutes: 15 });
+            hourAheadCount++;
           }
+        }
 
-          if (hourAheadCount < 12) {
-            setHourAheadTableIndex([...Array(12).keys()].map((x) => x + 84));
-          } else {
-            setHourAheadTableIndex(hourAheadTable);
-          }
+        if (hourAheadCount < 12) {
+          setHourAheadTableIndex([...Array(12).keys()].map((x) => x + 84));
+        } else {
+          setHourAheadTableIndex(hourAheadTable);
+        }
 
-          setDemand(values);
-        })
-        .catch((err) => console.log(err));
-    }
+        setDemand(values);
+      } catch (err) {
+        console.log(err);
+      }
+    };
 
     fetchDemand();
 
@@ -212,12 +196,10 @@ export default function Home() {
     <div className={'flex'}>
       <ComparisionGraph
         zone={zone}
-        baseURL={baseURL}
         width={screenWidth / 2 - 25}
       />
       <ComparisionGraph
         zone={zone}
-        baseURL={baseURL}
         width={screenWidth / 2 - 25}
       />
     </div>
@@ -268,7 +250,7 @@ export default function Home() {
             </TableHeader>
             <TableBody>
               {demand.map((d) => (
-                <TableRow key={d.time}>
+                <TableRow key={d.time.toString()}>
                   <TableCell>
                     {format(
                       d.time,
@@ -293,7 +275,9 @@ export default function Home() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {hourAheadTableIndex.map((i) => (
+              {hourAheadTableIndex
+              .filter((i) => demand[i])
+              .map((i) => (
                 <TableRow key={i}>
                   <TableCell>
                     {format(new Date(demand[i].time), 'HH:mm')}

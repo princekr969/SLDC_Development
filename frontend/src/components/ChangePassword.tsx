@@ -24,7 +24,7 @@ import { Input } from '@/components/ui/input';
 
 import { useEffect } from 'react';
 
-import { passwordChange } from '@/services/adminService';
+import { changePassword } from '@/services/api/adminService';
 import { useNavigate } from 'react-router-dom';
 
 export function ChangePassword({ user_id }) {
@@ -46,13 +46,9 @@ export function ChangePassword({ user_id }) {
     const { password } = values;
     console.log(user_id);
     try {
-      const response = await passwordChange(password, user_id);
-      if (response === 200) {
-        console.log(`Success, Password Changed`);
-        navigate('/admin');
-      } else {
-        console.error('Error changing password');
-      }
+      await changePassword(user_id, password);
+      console.log(`Success, Password Changed`);
+      navigate('/admin');
     } catch (error) {
       console.error('Error Changing', error);
     }

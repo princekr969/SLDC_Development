@@ -22,16 +22,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table.tsx';
-import getJWTCookie from '@/utils/getJWTCookie';
 import { DateTime } from 'luxon';
 import { DailyReportPDF } from '@/services/PDFService';
 import { Skeleton } from '@/components/ui/skeleton';
 import { DailyReportData } from '@/types/DailyReportData.ts';
 import { dailyReportExcel } from '@/services/excelService';
 import { useZoneMap } from '@/context/zoneMapContext';
+import { getData, getDayAhead, getHourAhead } from '@/services/api/dataService';
 
 const screenWidth = window.screen.width;
-const baseURL = '/api';
 
 export default function DailyReport() {
   const auth = useAuth();
@@ -41,16 +40,13 @@ export default function DailyReport() {
     from: new Date(
       DateTime.now()
         .setZone('Asia/Kolkata')
-        // .minus({ days: 1 })
         .toUTC()
         .toString()
     ),
   });
   const [demand, setDemand] = useState<DailyReportData[]>([]);
   const graphRef = useRef<HTMLDivElement | null>(null);
-  const [actualLoadPointed, setActualLoadPointed] = useState<number | null>(
-    null
-  );
+  const [actualLoadPointed, setActualLoadPointed] = useState<number | null>(null);
   const [morningPointed, setMorningPointed] = useState<number | null>(null);
   const [eveningPointed, setEveningPointed] = useState<number | null>(null);
   const [hourAheadPointed, setHourAheadPointed] = useState<number | null>(null);
@@ -124,46 +120,20 @@ export default function DailyReport() {
     start?.setHours(0, 0, 0, 0);
     end?.setHours(23, 59, 59, 999);
 
-    const acutalLoadFetch = fetch(
-      `${baseURL}/data/load?start=${start.toISOString()}&end=${end.toISOString()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
-    const dayAheadFetch = async (type: string) =>
-      fetch(
-        `${baseURL}/data/forecast/dayAhead?start=${start.toISOString()}&end=${end.toISOString()}&zone=${zone}&type=${type}`,
-        {
-          mode: 'cors',
-          headers: {
-            Authorization: getJWTCookie(document.cookie),
-          },
-        }
-      );
-    const hourAheadFetch = fetch(
-      `${baseURL}/data/forecast/hourAhead?start=${start.toISOString()}&end=${end.toISOString()}&zone=${zone}`,
-      {
-        mode: 'cors',
-        headers: {
-          Authorization: getJWTCookie(document.cookie),
-        },
-      }
-    );
+    const fetchDemand = async () => {
+      try {
+        const [actualResponse, morningResponse, eveningResponse, hourAheadResponse] = await Promise.all([
+          getData({ start: start.toISOString() || undefined, end: end.toISOString() || undefined, zone }),
+          getDayAhead({ start: start.toISOString() || undefined, end: end.toISOString() || undefined, zone, type: 'morning' }),
+          getDayAhead({ start: start.toISOString() || undefined, end: end.toISOString() || undefined, zone, type: 'evening' }),
+          getHourAhead({ start: start.toISOString() || undefined, end: end.toISOString() || undefined, zone }),
+        ]);
 
-    Promise.all([
-      acutalLoadFetch,
-      dayAheadFetch('morning'),
-      dayAheadFetch('evening'),
-      hourAheadFetch,
-    ])
-      .then((res) => Promise.all(res.map((r) => r.json())))
-      .then((data) => {
-        const [actualData, morningData, eveningData, hourAheadData] = data;
-        console.log(morningData);
-        console.log(eveningData);
+        const actualData = actualResponse;
+        const morningData = morningResponse;
+        const eveningData = eveningResponse;
+        const hourAheadData = hourAheadResponse;
+
         const values: DailyReportData[] = [];
         yMinRef.current = 6000;
         yMaxRef.current = 0;
@@ -172,51 +142,56 @@ export default function DailyReport() {
         const he = [0, 0];
 
         for (let i = 0; i < actualData.length; i++) {
+          const actualLoad = actualData[i].load;
+          const morningLoad = morningData[i]?.load;
+          const eveningLoad = eveningData[i]?.load;
+          const hourAheadLoad = hourAheadData[i]?.load;
+
           values.push({
-            time: DateTime.fromISO(actualData[i].time)
+            time: DateTime.fromISO(actualData[i].time as unknown as string)
               .setZone('Asia/Kolkata')
               .toJSDate(),
-            actual: actualData[i].value,
-            morning: morningData[i].value,
-            evening: eveningData[i].value,
-            hourAhead: hourAheadData[i].value,
+            actual: actualLoad ?? null,
+            morning: morningLoad ?? null,
+            evening: eveningLoad ?? null,
+            hourAhead: hourAheadLoad ?? null,
           });
 
-          if (actualData[i].value) {
-            if (morningData[i].value) {
-              me[0] += Math.abs(actualData[i].value - morningData[i].value);
-              me[1] += actualData[i].value;
+          if (actualLoad !== null) {
+            if (morningLoad !== null) {
+              me[0] += Math.abs(actualLoad - morningLoad);
+              me[1] += actualLoad;
             }
 
-            if (eveningData[i].value) {
-              ee[0] += Math.abs(actualData[i].value - eveningData[i].value);
-              ee[1] += actualData[i].value;
+            if (eveningLoad !== null) {
+              ee[0] += Math.abs(actualLoad - eveningLoad);
+              ee[1] += actualLoad;
             }
 
-            if (hourAheadData[i].value) {
-              he[0] += Math.abs(actualData[i].value - hourAheadData[i].value);
-              he[1] += actualData[i].value;
+            if (hourAheadLoad !== null) {
+              he[0] += Math.abs(actualLoad - hourAheadLoad);
+              he[1] += actualLoad;
             }
           }
 
-          if (actualData[i].value) {
-            yMinRef.current = Math.min(yMinRef.current, actualData[i].value);
-            yMaxRef.current = Math.max(yMaxRef.current, actualData[i].value);
+          if (actualLoad !== null) {
+            yMinRef.current = Math.min(yMinRef.current, actualLoad);
+            yMaxRef.current = Math.max(yMaxRef.current, actualLoad);
           }
 
-          if (morningData[i].value) {
-            yMinRef.current = Math.min(yMinRef.current, morningData[i].value);
-            yMaxRef.current = Math.max(yMaxRef.current, morningData[i].value);
+          if (morningLoad !== null) {
+            yMinRef.current = Math.min(yMinRef.current, morningLoad);
+            yMaxRef.current = Math.max(yMaxRef.current, morningLoad);
           }
 
-          if (eveningData[i].value) {
-            yMinRef.current = Math.min(yMinRef.current, eveningData[i].value);
-            yMaxRef.current = Math.max(yMaxRef.current, eveningData[i].value);
+          if (eveningLoad !== null) {
+            yMinRef.current = Math.min(yMinRef.current, eveningLoad);
+            yMaxRef.current = Math.max(yMaxRef.current, eveningLoad);
           }
 
-          if (hourAheadData[i].value) {
-            yMinRef.current = Math.min(yMinRef.current, hourAheadData[i].value);
-            yMaxRef.current = Math.max(yMaxRef.current, hourAheadData[i].value);
+          if (hourAheadLoad !== null) {
+            yMinRef.current = Math.min(yMinRef.current, hourAheadLoad);
+            yMaxRef.current = Math.max(yMaxRef.current, hourAheadLoad);
           }
         }
 
@@ -225,7 +200,12 @@ export default function DailyReport() {
         setMorningError(getError(me));
         setEveningError(getError(ee));
         setHourAheadError(getError(he));
-      });
+      } catch (error) {
+        console.error('Error fetching data:', error);
+      }
+    };
+
+    fetchDemand();
   }, [date, zone, auth, zoneMap.map]);
 
   useEffect(() => {
@@ -241,8 +221,6 @@ export default function DailyReport() {
       marginTop: 25,
       x: {
         type: 'time',
-        // ticks: screenWidth - 100 > 800 ? '1 hours' : '2 hours',
-        // tickFormat: '%H:%M',
       },
       y: {
         domain: [yMinRef.current - offset, yMaxRef.current + offset],
@@ -465,7 +443,6 @@ export default function DailyReport() {
               new Date(
                 DateTime.now()
                   .setZone('Asia/Kolkata')
-                  // .minus({ days: 1 })
                   .toString()
               )
             }

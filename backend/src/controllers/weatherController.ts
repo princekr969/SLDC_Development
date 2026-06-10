@@ -1,7 +1,7 @@
 import asyncHandler from 'express-async-handler';
 import { Request, Response } from 'express';
 import { db } from '../db/db';
-import { load, forecast, district, weatherActual, weatherForecast, scadaWeather } from '../db/schema';
+import { load, district, weatherActual, weatherForecast, scadaWeather } from '../db/schema';
 import { and, asc, count, eq, gte, isNotNull, lt, lte, sql } from 'drizzle-orm';
 import { getLatestData, getLatestDataAllZones } from '../utils/data';
 import expressAsyncHandler from 'express-async-handler';
@@ -115,8 +115,7 @@ const latestData = asyncHandler(async (req: Request, res: Response) => {
   let count: number =
     (Number(req.query.count) || 1) > 0 ? Number(req.query.count) || 1 : 1;
 
-  if (req.isAuthenticated) {
-    // unauthorized return last 8 sum
+  if (!req.isAuthenticated) {
     count = 8;
     zone = -1;
   } else {
@@ -323,7 +322,7 @@ const getDayAhead = asyncHandler(async (req: Request, res: Response) => {
             lte(weatherForecast.time, endDate),
           ),
         )
-        .orderBy(asc(forecast.time));
+        .orderBy(asc(weatherForecast.time));
     }
   } else {
     res.status(401);
@@ -441,7 +440,7 @@ const getHourAhead = asyncHandler(async (req: Request, res: Response) => {
         temperature: null,
         humidity: null,
         rain: null,
-        windspeed: null,
+        wind_speed: null,
         wind_direction: null,
         surface_pressure: null,
         precipitation: null
@@ -458,10 +457,10 @@ const getHourAhead = asyncHandler(async (req: Request, res: Response) => {
       temperature: q[i].temperature,
       humidity: q[i].humidity,
       rain: q[i].rain,
-      windspeed: q[i].windspeed,
+      wind_speed: q[i].wind_speed,
       wind_direction: q[i].wind_direction,
       surface_pressure: q[i].surface_pressure,
-      precipitation: q[i].precipatation
+      precipitation: q[i].precipitation
     }
   }
 

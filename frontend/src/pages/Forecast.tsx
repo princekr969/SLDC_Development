@@ -4,7 +4,6 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useAuth } from '@/context/authContext';
 import { ForecastGraphData } from '@/types/ForecastGraphData';
 import { dayEnd, dayStart } from '@/utils/dates';
-import getJWTCookie from '@/utils/getJWTCookie';
 import { FileDown, Loader2, Sunrise, Sunset } from 'lucide-react';
 import { DateTime } from 'luxon';
 import { useEffect, useRef, useState } from 'react';
@@ -28,18 +27,33 @@ import { Button } from '@/components/ui/button';
 import { ForecastReport } from '@/services/PDFService';
 import { forecastExcel } from '@/services/excelService';
 import { useZoneMap } from '@/context/zoneMapContext';
+import { getDayAhead } from '@/services/api/dataService';
 
-const baseURL = '/api';
 const screenWidth = window.screen.width;
+
+function getCurrentMode(): number {
+  const now = DateTime.now().setZone('Asia/Kolkata');
+  if (now.hour < 6 || (now.hour === 6 && now.minute < 10)) return 1;
+  if (now.hour < 18 || (now.hour === 18 && now.minute < 10)) return 2;
+  return 3;
+}
 
 export default function Forecast() {
   const auth = useAuth();
   const zoneMap = useZoneMap();
   const [zone, setZone] = useState<number>();
-  const modeRef = useRef<number>(1);
-  const [predictionTypes, setPredictionTypes] = useState<string[]>([]);
-  const [morning, setMorning] = useState<boolean>(false);
-  const [evening, setEvening] = useState<boolean>(false);
+
+  const [mode, setMode] = useState<number>(getCurrentMode);
+
+  const [predictionTypes, setPredictionTypes] = useState<string[]>(() => {
+    const m = getCurrentMode();
+    if (m === 2) return ['morning'];
+    if (m === 3) return ['evening'];
+    return [];
+  });
+  const [morning, setMorning] = useState<boolean>(() => getCurrentMode() === 2);
+  const [evening, setEvening] = useState<boolean>(() => getCurrentMode() === 3);
+
   const [demand, setDemand] = useState<ForecastGraphData[]>([]);
   const graphRef = useRef<HTMLDivElement | null>(null);
   const yMinRef = useRef<number>(6000);
@@ -49,163 +63,143 @@ export default function Forecast() {
   const [morningHover, setMorningHover] = useState<boolean>(false);
   const [eveningHover, setEveningHover] = useState<boolean>(false);
   const [graphLoading, setGraphLoading] = useState<boolean>(true);
+  const [dataReady, setDataReady] = useState<boolean>(false);
+
+  useEffect(() => {
+    const id = setInterval(() => setMode(getCurrentMode()), 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   function handlePredictionTypeChange(v: string[]) {
-    if (v.length < 1) {
-      return;
-    }
-
+    if (v.length < 1) return;
     let m = false;
     let e = false;
-
     for (const u of v) {
-      if (u === 'morning') {
-        m = true;
-      } else {
-        e = true;
-      }
+      if (u === 'morning') m = true;
+      else e = true;
     }
-
     setPredictionTypes(v);
     setMorning(m);
     setEvening(e);
   }
 
   useEffect(() => {
-    if (auth.isAdmin && zoneMap.map) {
-      Object.keys(zoneMap.map).map((key) => {
-        if (zoneMap.map![key] === 'TOTAL') {
-          setZone(parseInt(key));
-        }
-      });
+    if (!zoneMap.map) return;
+    if (auth.isAdmin) {
+      const totalKey = Object.keys(zoneMap.map).find(
+        (k) => zoneMap.map![k] === 'TOTAL'
+      );
+      if (totalKey) setZone(parseInt(totalKey));
     } else {
       setZone(auth.zone_id);
     }
   }, [auth, zoneMap.map]);
 
   useEffect(() => {
-    const updateMode = () => {
-      const now = DateTime.now().setZone('Asia/Kolkata');
-
-      if (now.hour < 6 || (now.hour === 6 && now.minute < 10)) {
-        modeRef.current = 1;
-      } else if (
-        now.hour >= 6 &&
-        (now.hour < 18 || (now.hour === 18 && now.minute < 10))
-      ) {
-        modeRef.current = 2;
-      } else {
-        modeRef.current = 3;
-      }
-    };
-
-    updateMode();
-
-    const intervalId = setInterval(updateMode, 60000);
-
-    return () => clearInterval(intervalId);
-  }, []);
-
-  useEffect(() => {
-    if (modeRef.current === 1) {
-      setPredictionTypes([]);
-    } else if (modeRef.current === 2) {
-      setPredictionTypes(['morning']);
-      setMorning(true);
-    } else {
-      setPredictionTypes(['evening']);
-      setEvening(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!zone) {
+    if (!zone || zone < 1) return;
+    if (mode === 1) {
+      setGraphLoading(false);
+      setDataReady(true);
       return;
     }
 
+    let cancelled = false;
     setGraphLoading(true);
+    setDataReady(false);
+
     const now = DateTime.now().setZone('Asia/Kolkata').plus({ hours: 24 });
     const start = dayStart(now);
     const end = dayEnd(now);
-    console.log(start,end)
 
-    const fetchFunction = async (type: string) =>
-      fetch(
-        `${baseURL}/data/forecast/dayAhead?start=${start.toUTC().toISO()}&end=${end.toUTC().toISO()}&zone=${zone}&type=${type}`,
-        {
-          mode: 'cors',
-          headers: {
-            Authorization: getJWTCookie(document.cookie),
-          },
-        }
-      );
+    const fetchDemand = async () => {
+      try {
+        const [morningResponse, eveningResponse] = await Promise.all([
+          getDayAhead({
+            start: start.toUTC().toISO() || undefined,
+            end: end.toUTC().toISO() || undefined,
+            zone,
+            type: 'morning',
+          }),
+          getDayAhead({
+            start: start.toUTC().toISO() || undefined,
+            end: end.toUTC().toISO() || undefined,
+            zone,
+            type: 'evening',
+          }),
+        ]);
 
-    function fetchDemand() {
-      if (modeRef.current === 1) {
-        return;
-      }
+        if (cancelled) return;
 
-      Promise.all([fetchFunction('morning'), fetchFunction('evening')])
-        .then((res) => Promise.all(res.map((r) => r.json())))
-        .then((data) => {
-          const [morningData, eveningData] = data;
-          console.log(morningData)
-          const values = [];
-          yMinRef.current = 6000;
-          yMaxRef.current = 0;
+        const morningData = morningResponse;
+        const eveningData = eveningResponse;
 
-          for (let i = 0; i < data[0].length; i++) {
-            values.push({
-              time: DateTime.fromISO(morningData[i].time)
-                .setZone('Asia/Kolkata')
-                .toJSDate(),
-              morning: morningData[i].value,
-              evening: eveningData[i].value,
-            });
+        const values: ForecastGraphData[] = [];
+        let yMin = 6000;
+        let yMax = 0;
 
-            if (morningData[i].value) {
-              yMinRef.current = Math.min(yMinRef.current, morningData[i].value);
-              yMaxRef.current = Math.max(yMaxRef.current, morningData[i].value);
-            }
+        for (let i = 0; i < morningData.length; i++) {
+          const morningLoad = morningData[i].load;
+          const eveningLoad = eveningData[i]?.load;
 
-            if (eveningData[i].value) {
-              yMinRef.current = Math.min(yMinRef.current, eveningData[i].value);
-              yMaxRef.current = Math.max(yMaxRef.current, eveningData[i].value);
-            }
+          values.push({
+            time: DateTime.fromISO(morningData[i].time as unknown as string)
+              .setZone('Asia/Kolkata')
+              .toJSDate(),
+            morning: morningLoad ?? null,
+            evening: eveningLoad ?? null,
+          });
+
+          if (morningLoad != null) {
+            yMin = Math.min(yMin, morningLoad);
+            yMax = Math.max(yMax, morningLoad);
           }
+          if (eveningLoad != null) {
+            yMin = Math.min(yMin, eveningLoad);
+            yMax = Math.max(yMax, eveningLoad);
+          }
+        }
 
-          setDemand(values);
-          setGraphLoading(false);
-        })
-        .catch((err) => console.error(err));
-    }
+        yMinRef.current = yMin;
+        yMaxRef.current = yMax;
+        setDemand(values);
+        setDataReady(true);
+      } catch (err) {
+        console.error('Forecast fetch error:', err);
+        if (!cancelled) setDataReady(true);
+      } finally {
+        if (!cancelled) setGraphLoading(false);
+      }
+    };
 
     fetchDemand();
-  }, [zone]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [zone, mode]);
 
   useEffect(() => {
-    if (!demand || !zoneMap.map || !zone) {
-      return;
-    }
+    if (!dataReady || !graphRef.current || !zoneMap.map || !zone) return;
 
-    const offset = (yMaxRef.current - yMinRef.current) / 10;
+    const offset =
+      yMaxRef.current > yMinRef.current
+        ? (yMaxRef.current - yMinRef.current) / 10
+        : 50;
 
     const plot =
-      modeRef.current !== 1
+      mode !== 1
         ? Plot.plot({
-            width: window.screen.width - 50,
+            width: Math.max(500, screenWidth - 50),
             marginLeft: 50,
             marginTop: 25,
-            x: {
-              type: 'time',
-            },
+            x: { type: 'time' },
             y: {
               domain: [yMinRef.current - offset, yMaxRef.current + offset],
             },
             marks: [
               Plot.axisY({ label: 'Load (MW)' }),
               Plot.gridY({ strokeDasharray: '3', strokeOpacity: 0.5 }),
-              morning
+              morning && demand.some((d) => d.morning != null)
                 ? Plot.lineY(demand, {
                     x: 'time',
                     y: 'morning',
@@ -213,7 +207,7 @@ export default function Forecast() {
                     strokeOpacity: morningHover ? 1 : eveningHover ? 0.5 : 0.8,
                   })
                 : null,
-              evening
+              evening && demand.some((d) => d.evening != null)
                 ? Plot.lineY(demand, {
                     x: 'time',
                     y: 'evening',
@@ -223,11 +217,7 @@ export default function Forecast() {
                 : null,
               Plot.ruleX(
                 demand,
-                Plot.pointerX({
-                  x: 'time',
-                  stroke: 'green',
-                  strokeWidth: 4,
-                })
+                Plot.pointerX({ x: 'time', stroke: 'green', strokeWidth: 4 })
               ),
               Plot.textX(
                 demand,
@@ -253,7 +243,7 @@ export default function Forecast() {
             ],
           });
 
-    graphRef.current!.append(plot);
+    graphRef.current.append(plot);
 
     plot.addEventListener('input', () => {
       if (plot.value) {
@@ -263,7 +253,7 @@ export default function Forecast() {
     });
 
     return () => plot.remove();
-  }, [morning, evening, demand, zone, zoneMap.map, morningHover, eveningHover]);
+  }, [morning, evening, demand, dataReady, zone, zoneMap.map, morningHover, eveningHover, mode]);
 
   const skeleton = (
     <div className={'flex flex-col gap-4 mx-2 my-2'}>
@@ -301,10 +291,10 @@ export default function Forecast() {
       value={predictionTypes}
       onValueChange={(v) => handlePredictionTypeChange(v)}
     >
-      <ToggleGroupItem value={'morning'} disabled={modeRef.current < 2}>
+      <ToggleGroupItem value={'morning'} disabled={mode < 2}>
         <Sunrise className={'h-5 w-5'} />
       </ToggleGroupItem>
-      <ToggleGroupItem value={'evening'} disabled={modeRef.current < 3}>
+      <ToggleGroupItem value={'evening'} disabled={mode < 3}>
         <Sunset className={'h-5 w-5'} />
       </ToggleGroupItem>
     </ToggleGroup>
@@ -397,10 +387,14 @@ export default function Forecast() {
                 {format(d.time, 'HH:mm')}
               </TableCell>
               {morning && (
-                <TableCell className={'text-center'}>{d.morning}</TableCell>
+                <TableCell className={'text-center'}>
+                  {d.morning ?? '-'}
+                </TableCell>
               )}
               {evening && (
-                <TableCell className={'text-center'}>{d.evening}</TableCell>
+                <TableCell className={'text-center'}>
+                  {d.evening ?? '-'}
+                </TableCell>
               )}
             </TableRow>
           ))}
@@ -426,7 +420,7 @@ export default function Forecast() {
         {reportButtons}
       </div>
       <div className={'relative'}>
-        {modeRef.current !== 1 && legends}
+        {mode !== 1 && legends}
 
         <div
           ref={graphRef}

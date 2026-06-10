@@ -1,7 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuthDispatch } from '@/context/authContext.tsx';
-import { loginHandler } from '@/services/authService.tsx';
+import {login} from '@/services/api/authService.ts';
 import { Eye, EyeOff } from 'lucide-react';
 import { Input } from '@/components/ui/input.tsx';
 import { Label } from '@radix-ui/react-label';
@@ -20,18 +20,17 @@ export default function Login() {
 
   const handleLoginClick = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const response = await loginHandler(email, password, captchaToken);
-
-    if (response.status === 200) {
+    try {
+      const response = await login(email, password, captchaToken);
       authDispatch({ type: 'SET_AUTH', payload: true });
       authDispatch({ type: 'SET_EMAIL', payload: email });
-      authDispatch({ type: 'SET_ADMIN', payload: response.isAdmin });
-      authDispatch({ type: 'SET_ZONE', payload: response.zone_id });
+      authDispatch({ type: 'SET_ADMIN', payload: Boolean(response.admin) });
+      authDispatch({ type: 'SET_ZONE', payload: Number(response.zone_id) });
       navigate('/');
-    } else {
+    } catch (err: unknown) {
       setError(true);
-
-      if (response.status === 400) {
+      const message = err instanceof Error ? err.message : 'Login failed';
+      if (message.toLowerCase().includes('captcha')) {
         setErrorMessage('CAPTCHA verification failed!');
       } else {
         setErrorMessage('Incorrect email or password!');

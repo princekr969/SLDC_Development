@@ -5,8 +5,8 @@ import UserCard from '@/components/UserCard';
 import SimpleCard from '@/components/SimpleCard'
 import { AddUserForm } from './AddUserForm';
 import { useCallback, useEffect, useState } from 'react';
-import axios from 'axios';
-import getJWTCookie from '@/utils/getJWTCookie';
+import { getZones } from '@/services/api/zoneService';
+import { getAllUsers } from '@/services/api/adminService';
 
 interface User {
   id: number;
@@ -23,10 +23,8 @@ interface User {
 }
 
 interface Zone {
-  [key: number]: string;
+  [key: string]: string;
 }
-
-const baseURL = '/api'
 
 export default function AdminPanel() {
   const [zones, setZones] = useState<Zone>({});
@@ -40,9 +38,10 @@ export default function AdminPanel() {
 
   const fetchZones = useCallback(async () => {
     try {
-      const response = await fetch(`${baseURL}/zone/`, { mode: 'cors' });
-      const data = await response.json();
-      const zoneNames = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value.zone_name]));
+      const response = await getZones();
+      const zoneNames = Object.fromEntries(
+        Object.entries(response).map(([key, value]) => [key, value.zone_name])
+      );
       setZones(zoneNames);
       setLoading(false);
     } catch (error) {
@@ -52,14 +51,10 @@ export default function AdminPanel() {
 
   const fetchUsers = useCallback(async () => {
     try {
-      const headers = {
-        Authorization: getJWTCookie(document.cookie),
-        'Content-Type': 'application/json',
-      };
-      const response = await axios.post(`${baseURL}/admin/allUser`, {}, { headers });
-      // console.log(response.data);
-      setUsers(response.data);
-      setFilteredUsers(response.data); // Initialize filtered users with fetched data
+      const response = await getAllUsers();
+      const userList: User[] = response.data;
+      setUsers(userList);
+      setFilteredUsers(userList);
     } catch (error) {
       console.error('Error fetching users:', error);
     }
@@ -163,7 +158,7 @@ export default function AdminPanel() {
               ))}
             </div>
           </div>
-        ); // Replace with your Update User UI component
+        );
       case 'allUsers':
       default:
         return loading ? (
